@@ -395,13 +395,22 @@
   }
 
   // High Heat runs the gas heater on the Heat set point only, so Chill is hidden.
+  // Its caps are higher (pool.high_heat_max; Maintain keeps heat_max / chill_max).
   // The panel still holds a Chill set point and the server still wants it at least
   // the spread above Heat, so raising Heat pushes the hidden Chill up (as with the
   // two thumbs) and Heat stops where Chill can't follow.
   function poolLimits() {
     const L = poolLimitsAll();
-    if (!L.chill || tempSetting() !== 'high_heat') return L;
-    return { ...L, heatHi: Math.max(L.heatLo, Math.min(L.heatHi, L.chillHi - L.spread)), heatOnly: true };
+    if (tempSetting() !== 'high_heat') return L;
+    // High Heat has its own, higher caps (the gas heater); older servers don't send
+    // them, so the Maintain caps apply there.
+    const p = state.pool;
+    const hhHeat = num(p.high_heat_max);
+    const hhChill = num(p.high_heat_chill_max);
+    if (!L.chill) return hhHeat === null ? L : { ...L, heatHi: Math.max(L.heatLo, hhHeat) };
+    const chillHi = hhChill === null ? L.chillHi : Math.max(L.chillLo, hhChill);
+    const heatHi = Math.max(L.heatLo, Math.min(hhHeat === null ? L.heatHi : hhHeat, chillHi - L.spread));
+    return { ...L, heatHi, chillHi, heatOnly: true };
   }
   /** Whether the Chill thumb and number are on screen. */
   const showChill = (L) => !!(L && L.chill && !L.heatOnly);

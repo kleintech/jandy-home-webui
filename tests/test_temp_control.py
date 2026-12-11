@@ -162,6 +162,39 @@ class TestApply:
         assert heat_calls(backend) == [("spa_heater", True)]
 
 
+class TestSetpointCaps:
+    def test_high_heat_allows_pool_heat_up_to_99(self, client, backend):
+        # Bug: High Heat still capped at the Maintain limit (92), so the gas heater
+        # can't take the pool to the owner's 99.
+        backend.state.pool_heater = True
+        backend.extra["heatpump"] = False
+        pool = client.get("/api/state").json()["pool"]
+        assert pool["high_heat_max"] == 99 and pool["high_heat_chill_max"] == 104
+        r = client.post("/api/pool/setpoints", json={"heat_set": 99, "chill_set": 104})
+        assert r.status_code == 200
+        assert client.post("/api/pool/setpoints", json={"heat_set": 100, "chill_set": 104}).status_code == 409
+
+    def test_maintain_keeps_the_92_cap(self, client, backend):
+        # Bug: the High Heat cap leaks into Maintain (heat pump heating to 99).
+        backend.extra["heatpump"] = True
+        assert client.post("/api/pool/setpoints", json={"heat_set": 95, "chill_set": 100}).status_code == 409
+
+    def test_switching_to_maintain_brings_high_set_points_down(self, client, backend):
+        # Bug: High Heat's 99 stays on the panel when Maintain starts the heat pump.
+        backend.state.pool_heater = True
+        backend.extra["heatpump"] = False
+        backend.state.pool_heat_set, backend.state.pool_chill_set = 99, 104
+        assert set_tc(client, "maintain").status_code == 200
+        sp = [c for c in backend.calls if c[0] == "set_pool_setpoints"]
+        assert sp == [("set_pool_setpoints", 87, 92)]
+        assert backend.calls.index(sp[0]) < backend.calls.index(("adv_set_switch", "heatpump", True))
+
+    def test_owner_limit_must_not_be_below_maintain_cap(self, client):
+        # Bug: a High Heat cap below the Maintain cap saved, so High Heat allows less.
+        from app.config_store import Limits, limit_problems
+        assert limit_problems(Limits(pool_high_heat_max=90))
+
+
 class TestHotTubRestore:
     def test_hot_tub_off_restores_the_pool_setting(self, client, backend):
         # Bug: after the hot tub, the pool is left on whatever the panel happens to

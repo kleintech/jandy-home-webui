@@ -65,11 +65,12 @@ def test_defaults_reproduce_the_env_limits_and_spa_cap(monkeypatch):
     monkeypatch.setenv("JANDY_BACKEND", "mock")
     monkeypatch.setenv("SPA_MAX", "100")
     monkeypatch.setenv("POOL_HEAT_MIN", "83")
+    monkeypatch.setenv("POOL_HIGH_HEAT_MAX", "97")
     with TestClient(create_app()) as c:
         d = doc(c)
         assert d["version"] == 0
         assert d["limits"] == {"spa_min": 80, "spa_max": 100, "pool_heat_min": 83, "pool_heat_max": 92,
-                               "pool_chill_max": 92, "min_spread": 5}
+                               "pool_chill_max": 92, "min_spread": 5, "pool_high_heat_max": 97}
         assert d["hot_tub_on"] == [
             {"action": "switch", "key": "pool_pump", "on": True},
             {"action": "switch", "key": "spa_pump", "on": True},

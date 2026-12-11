@@ -146,6 +146,7 @@ Secret on Kubernetes.
 | `SPA_MIN` / `SPA_MAX` | `80` / `103` | spa set point range |
 | `POOL_HEAT_MIN` | `82` | lowest pool heat set point (the low set point) |
 | `POOL_CHILL_MAX` | `92` | highest pool chill set point (the high set point; heat pumps with chill only) |
+| `POOL_HIGH_HEAT_MAX` | `99` | highest pool heat set point while Temp Control is High Heat (gas heater); at least `POOL_HEAT_MAX` |
 | `POOL_MIN_SPREAD` | `5` | chill always stays at least this far above heat (at least 1) |
 | `POOL_HEAT_MAX` | `92` | highest heat set point. With a chiller, heat is also capped at chill max − spread |
 | `WEATHER_ZIP` | — | zip code for the weather card, looked up once at zippopotam.us |
@@ -186,7 +187,7 @@ data is fetched.
 | **Light** | Turning it on always starts on white. Off is off. Relay color lights (Jandy, Pentair, Hayward) pick colors by switching power, so for those a note says the light may cycle on and off. |
 | **Light color** | The light's own color list (Jandy WaterColors, Pentair, Hayward, …). The panel's white ("Alpine White", "Cloud White") is shown as **White**. |
 | **Spa Set Temp** | `spa_set_point`, from `SPA_MIN` to `SPA_MAX`. |
-| **Pool Set Temp** | Follows Temp Control. Maintain: one bar with two handles, **Heat** (the low set point, `pool_set_point`) and **Chill** (the high one, `pool_chill_set_point`; heat pumps with chill only). High Heat: Heat only (the hidden Chill is still kept at least the spread above it). Off: dimmed and locked. |
+| **Pool Set Temp** | Follows Temp Control. Maintain: one bar with two handles, **Heat** (the low set point, `pool_set_point`) and **Chill** (the high one, `pool_chill_set_point`; heat pumps with chill only). High Heat: Heat only, up to `POOL_HIGH_HEAT_MAX` (default 99; Settings → Temperature limits → "Pool heat, highest in High Heat"), with the hidden Chill kept at least the spread above it (up to the panel's 104). Maintain keeps the `POOL_HEAT_MAX` / `POOL_CHILL_MAX` caps, and switching to Maintain lowers set points left above them. Off: dimmed and locked. |
 | **Guest toggles** (by default Bubbles / Spillover / Water Features) | Switch their device on or off (`POST /api/toggle`). Each shows in Pool mode, Spa mode or both. Toggles marked as conflicting can't both be on: the other one is greyed out with "Turn off … first", and the server refuses it too. By default Spillover and Water Features conflict. Spillover and Water Features also can't be turned on while the pool cover is closed or partly open ("Disabled while cover is closed."); turning them off always works. |
 | **Water Temp / Air Temp** | `spa_temp` or `pool_temp` (depending on the mode) / `air_temp`. |
 | **Weather** | An [Open-Meteo](https://open-meteo.com) forecast for the next 6 hours (temperature, chance of rain, cloud cover, humidity), cached for 10 minutes. |

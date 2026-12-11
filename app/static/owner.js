@@ -1044,6 +1044,7 @@
     ['spa_min', 'Spa set point, lowest'], ['spa_max', 'Spa set point, highest'],
     ['pool_heat_min', 'Pool heat, lowest'], ['pool_heat_max', 'Pool heat, highest'],
     ['pool_chill_max', 'Pool chill, highest'], ['min_spread', 'Chill above heat by at least'],
+    ['pool_high_heat_max', 'Pool heat, highest in High Heat'],
   ];
 
   function validate() {
@@ -1064,6 +1065,9 @@
     }
     if (ok('pool_heat_min') && ok('min_spread') && ok('pool_chill_max') && L.pool_heat_min + L.min_spread > L.pool_chill_max) {
       e['limits.pool_chill_max'] = `At least lowest pool heat + spread (${L.pool_heat_min + L.min_spread}).`;
+    }
+    if (ok('pool_heat_max') && ok('pool_high_heat_max') && L.pool_high_heat_max < L.pool_heat_max) {
+      e['limits.pool_high_heat_max'] = `At least the pool heat highest (${L.pool_heat_max}).`;
     }
     for (const list of ['hot_tub_on', 'hot_tub_off']) {
       const steps = draft[list];
@@ -1097,7 +1101,7 @@
   function fieldOf(msg) {
     const m = String(msg || '');
     const rules = [
-      [/\b(spa_min|spa_max|pool_heat_min|pool_heat_max|pool_chill_max|min_spread)\b/i, (x) => 'limits.' + x[1].toLowerCase()],
+      [/\b(spa_min|spa_max|pool_heat_min|pool_heat_max|pool_chill_max|min_spread|pool_high_heat_max)\b/i, (x) => 'limits.' + x[1].toLowerCase()],
       [/guest_toggles\D{0,3}(\d+)\D{0,3}(label|modes|key)\b/, (x) => `guest_toggles.${x[1]}.${x[2]}`],
       [/\bguest_toggles?\b/, () => 'guest_toggles'],
       [/\b(hot_tub_on|hot_tub_off)\D{0,3}(\d+)/, (x) => `${x[1]}.${x[2]}`],

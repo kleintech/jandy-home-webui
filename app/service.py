@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .backends.base import Backend, BackendError, Snapshot, StaleData, Switch
-from .config_store import AppConfig, ConfigInvalid, ConfigStore, LightStep, Limits, SpaMaxStep
+from .config_store import PANEL_MAX, AppConfig, ConfigInvalid, ConfigStore, LightStep, Limits, SpaMaxStep
 
 __all__ = ["Limits", "PoolService", "RuleError", "SequenceError", "UnknownToggle"]
 
@@ -456,6 +456,33 @@ class PoolService:
             return None
         return a * 9 / 5 + 32 if str(self.snap.unit or "F").upper().startswith("C") else float(a)
 
+    @staticmethod
+    def _high_heat_limits(lim: Limits, chill_supported: bool) -> dict[str, int]:
+        """Pool caps while Temp Control is High Heat. The panel keeps chill at least
+        min_spread above heat, so heat stops where chill would pass the panel's top."""
+        heat_max = max(lim.pool_heat_max, lim.pool_high_heat_max)
+        if chill_supported:
+            heat_max = min(heat_max, max(lim.pool_heat_max, PANEL_MAX - lim.min_spread))
+        return {"high_heat_max": heat_max,
+                "high_heat_chill_max": max(lim.pool_chill_max, min(PANEL_MAX, heat_max + lim.min_spread))}
+
+    async def _fit_maintain_setpoints(self) -> None:
+        """Before Maintain: bring pool set points left high by High Heat back under
+        the Maintain caps (pool_heat_max / pool_chill_max), keeping the spread."""
+        lim = self.limits
+        heat, chill = self.snap.pool_heat_set, self.snap.pool_chill_set
+        if heat is None:
+            return
+        cap = lim.pool_heat_max
+        if chill is not None:
+            cap = min(cap, lim.pool_chill_max - lim.min_spread)
+        new_heat = min(heat, cap)
+        new_chill = None if chill is None else min(max(chill, new_heat + lim.min_spread), lim.pool_chill_max)
+        if new_heat == heat and new_chill == chill:
+            return
+        await self.backend.set_pool_setpoints(new_heat, new_chill)
+        self._note_setpoints(pool_heat_set=new_heat, pool_chill_set=new_chill)
+
     def temp_control_state(self) -> dict[str, Any]:
         spa = self.snap.spa_mode
         return {
@@ -554,6 +581,8 @@ class PoolService:
                 # the earlier pool setting (owner's rule). In pool mode a leftover
                 # (Hot Tub On that never reached spa) is stale anyway.
                 self._save_restore(None)
+            if setting == "maintain":
+                await self._fit_maintain_setpoints()
             await self._apply_temp(setting, spa)
 
         return await self._run(action)
@@ -599,6 +628,9 @@ class PoolService:
                 ),
                 "chill_min": lim.pool_heat_min + lim.min_spread,
                 "chill_max": lim.pool_chill_max,
+                # While Temp Control is High Heat (the chill set point unused, but
+                # still kept min_spread above heat).
+                **self._high_heat_limits(lim, chill_supported),
                 "min_spread": lim.min_spread,
                 "chill_supported": chill_supported,
                 "spillover_available": s.spillover_available,
@@ -921,8 +953,12 @@ class PoolService:
     async def set_pool_setpoints(self, heat: int, chill: int | None) -> dict[str, Any]:
         async def action() -> None:
             lim = self.limits  # under the lock, after the refresh (see set_spa_setpoint)
-            if not lim.pool_heat_min <= heat <= lim.pool_heat_max:
-                raise RuleError(f"pool heat set point must be between {lim.pool_heat_min} and {lim.pool_heat_max}")
+            heat_max, chill_max = lim.pool_heat_max, lim.pool_chill_max
+            if not self.snap.spa_mode and self.temp_control_setting() == "high_heat":
+                hh = self._high_heat_limits(lim, self.snap.pool_chill_set is not None)
+                heat_max, chill_max = hh["high_heat_max"], hh["high_heat_chill_max"]
+            if not lim.pool_heat_min <= heat <= heat_max:
+                raise RuleError(f"pool heat set point must be between {lim.pool_heat_min} and {heat_max}")
             # Checked against fresh state: whether there is a chiller decides the rules.
             if self.snap.pool_chill_set is None:
                 if chill is not None:
@@ -930,8 +966,8 @@ class PoolService:
             else:
                 if chill is None:
                     raise RuleError("chill_set is required")
-                if chill > lim.pool_chill_max:
-                    raise RuleError(f"pool chill set point can't exceed {lim.pool_chill_max}")
+                if chill > chill_max:
+                    raise RuleError(f"pool chill set point can't exceed {chill_max}")
                 if chill - heat < lim.min_spread:
                     raise RuleError(f"chill must be at least {lim.min_spread} degrees above heat")
             await self.backend.set_pool_setpoints(heat, chill)
