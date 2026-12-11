@@ -291,6 +291,8 @@ body.offline main { opacity: .6; }
   transition: transform .2s;
 }
 .toggle[aria-pressed="true"] .switch { background: var(--accent); }
+/* The light switch keeps the pool blue in both modes (not the hot tub warm). */
+#t-light[aria-pressed="true"] .switch { background: var(--cool); }
 .toggle[aria-pressed="true"] .switch::after { transform: translateX(22px); }
 
 .toggle:disabled { cursor: default; }
@@ -356,7 +358,8 @@ main > * { min-width: 0; }
   flex: none;
   width: 34px;
   height: 34px;
-  border: 1px solid color-mix(in srgb, var(--text) 22%, transparent);
+  /* Strong enough to see a white swatch on a white card. */
+  border: 2px solid color-mix(in srgb, var(--text) 40%, transparent);
   box-shadow: none;
 }
 .color-btn:disabled { cursor: default; }
