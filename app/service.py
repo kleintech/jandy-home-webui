@@ -462,7 +462,7 @@ class PoolService:
         min_spread above heat, so heat stops where chill would pass the panel's top."""
         heat_max = max(lim.pool_heat_max, lim.pool_high_heat_max)
         if chill_supported:
-            heat_max = min(heat_max, max(lim.pool_heat_max, PANEL_MAX - lim.min_spread))
+            heat_max = min(heat_max, PANEL_MAX - lim.min_spread)
         return {"high_heat_max": heat_max,
                 "high_heat_chill_max": max(lim.pool_chill_max, min(PANEL_MAX, heat_max + lim.min_spread))}
 

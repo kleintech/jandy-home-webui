@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError, model_validator
 
 log = logging.getLogger(__name__)
 
@@ -99,8 +99,18 @@ class LimitsDoc(_M):
     pool_heat_max: StrictInt
     pool_chill_max: StrictInt
     min_spread: StrictInt
-    # Default so settings saved before High Heat existed still load.
+    # Settings saved before High Heat existed have no value: they get the default,
+    # raised to their own pool_heat_max so they still pass the rules and load.
     pool_high_heat_max: StrictInt = Limits.pool_high_heat_max
+
+    @model_validator(mode="before")
+    @classmethod
+    def _old_docs(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "pool_high_heat_max" not in data:
+            hm = data.get("pool_heat_max")
+            if isinstance(hm, int) and not isinstance(hm, bool) and hm > Limits.pool_high_heat_max:
+                data = {**data, "pool_high_heat_max": hm}
+        return data
 
     def to_limits(self) -> Limits:
         return Limits(**self.model_dump())

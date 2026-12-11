@@ -172,7 +172,27 @@ class TestSetpointCaps:
         assert pool["high_heat_max"] == 99 and pool["high_heat_chill_max"] == 104
         r = client.post("/api/pool/setpoints", json={"heat_set": 99, "chill_set": 104})
         assert r.status_code == 200
-        assert client.post("/api/pool/setpoints", json={"heat_set": 100, "chill_set": 104}).status_code == 409
+        # Spread-valid pair (105 is above the panel's 104, so use a no-chill panel
+        # to make the cap the only reason).
+        backend.state.pool_chill_set = None
+        r = client.post("/api/pool/setpoints", json={"heat_set": 100})
+        assert r.status_code == 409 and "between 82 and 99" in r.json()["detail"]
+
+    def test_hot_tub_high_heat_does_not_lift_the_pool_cap(self, client, backend):
+        # Bug: in spa mode the spa heater reads as High Heat, so pool set points get
+        # the 99 cap during the soak and end up under the heat pump afterwards.
+        backend.state.spa_mode = backend.state.spa_heater = True
+        r = client.post("/api/pool/setpoints", json={"heat_set": 95, "chill_set": 100})
+        assert r.status_code == 409
+
+    def test_old_settings_with_a_high_pool_heat_max_still_load(self):
+        # Bug: a file saved before pool_high_heat_max existed, with pool_heat_max
+        # above 99, fails the new rule and the owner's whole settings are dropped.
+        from app.config_store import LimitsDoc, limit_problems
+        doc = LimitsDoc(spa_min=80, spa_max=103, pool_heat_min=82, pool_heat_max=100,
+                        pool_chill_max=104, min_spread=4)
+        assert doc.pool_high_heat_max == 100
+        assert not limit_problems(doc.to_limits())
 
     def test_maintain_keeps_the_92_cap(self, client, backend):
         # Bug: the High Heat cap leaks into Maintain (heat pump heating to 99).

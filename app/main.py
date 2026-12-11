@@ -69,7 +69,9 @@ def limits_from_env() -> Limits:
         pool_heat_max=i("POOL_HEAT_MAX", d.pool_heat_max),
         pool_chill_max=i("POOL_CHILL_MAX", d.pool_chill_max),
         min_spread=i("POOL_MIN_SPREAD", d.min_spread),
-        pool_high_heat_max=i("POOL_HIGH_HEAT_MAX", d.pool_high_heat_max),
+        # Unset: the default, but never below POOL_HEAT_MAX (older setups).
+        pool_high_heat_max=i("POOL_HIGH_HEAT_MAX",
+                             max(d.pool_high_heat_max, i("POOL_HEAT_MAX", d.pool_heat_max))),
     )
     # Fail fast: inverted limits would make every set point request fail, and a
     # negative spread would let chill drop below heat. (Saved settings, when there
@@ -78,6 +80,8 @@ def limits_from_env() -> Limits:
         "spa_min": "SPA_MIN", "spa_max": "SPA_MAX", "pool_heat_min": "POOL_HEAT_MIN",
         "pool_heat_max": "POOL_HEAT_MAX", "pool_chill_max": "POOL_CHILL_MAX",
         "min_spread": "POOL_MIN_SPREAD", "pool_high_heat_max": "POOL_HIGH_HEAT_MAX"})
+    if not config_store.PANEL_MIN <= lim.pool_high_heat_max <= config_store.PANEL_MAX:
+        problems.append(f"POOL_HIGH_HEAT_MAX outside {config_store.PANEL_MIN}..{config_store.PANEL_MAX}")
     if problems:
         raise SystemExit("invalid limits: " + "; ".join(problems))
     return lim
