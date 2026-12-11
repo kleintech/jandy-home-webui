@@ -9,8 +9,8 @@ the pool and spa without the iAqualink app or your account. They can:
 - use the **guest toggles** you set up (by default **Bubbles**, **Spillover** and **Water
   Features**)
 
-It also shows the water and air temperature, an optional 6-hour **weather** forecast
-with a one-line **"how's the swimming?"** rating, and can be added to a phone's home
+It also shows the water and air temperature, an optional 6-hour **weather** forecast,
+and can be added to a phone's home
 screen like an app. A **Settings** gear (top right) holds the owner's things: the app's
 **Settings** (what guests see, temperature limits, what Hot Tub On / Off does, the guest
 toggles, the weather location) and printable **QR codes**, PIN-protected **Advanced**
@@ -155,7 +155,7 @@ Secret on Kubernetes.
 | `WEATHER_TZ` | `auto` | IANA timezone for forecast times. `auto` uses the location's timezone |
 | `POLL_SECONDS` | `15` | how often to poll iAqualink while someone has the page open |
 | `IDLE_SECONDS` | `60` | stop polling this long after the last page request |
-| `POOL_COVER_HINT` | `1` | `0` hides the "pool cover is closed" hint under the pool-mode toggles |
+| `POOL_COVER_HINT` | `1` | `0` turns off the pool cover lock on Spillover and Water Features |
 | `OWNER_PIN` | — | **Secret.** 6-12 digits (0-9). Turns on the owner features (Advanced controls, changing Settings). Unset or invalid: they're off (the log says why) |
 | `OWNER_SECRET` | random at start-up | **Secret.** Signs the owner cookie; at least 32 characters (`openssl rand -hex 32`), a shorter one is ignored with a warning. Without it, a restart logs the owner out |
 | `OWNER_TRUSTED_PROXIES` | — | comma-separated IPs/CIDRs of a reverse proxy that passes the real client address in `X-Forwarded-For`, so PIN rate limiting is per client. Leave it unset when every client reaches the app from the same address (k3s ServiceLB, see [Owner PIN](#owner-pin)) |
@@ -179,24 +179,26 @@ data is fetched.
 
 | Control | On the Jandy |
 |---|---|
-| **Hot Tub On** (Spa Mode) | Runs the Hot Tub On steps in order. By default: filter pump on (only if it's off), spa mode on, lower the spa set point to `SPA_MAX` if it's above, spa heat on. Every step is checked against the panel before anything is sent, and the panel is read again after each step, so the next step decides from what the previous one (say, a OneTouch scene) actually did. A failing step stops the run and the page says which ("Hot Tub On stopped at step 2 of 4 …"). The Hot Tub switch on the main page shows the panel's spa mode, so a custom Hot Tub On should include a `spa_pump on` step (or a scene that turns spa mode on), or the switch won't show On afterwards. |
-| **Hot Tub Off** (Pool Mode) | Runs the Hot Tub Off steps. By default: spa heat off, then spa mode off; the filter pump schedule and the pool heater or heat pump are left alone. |
-| **Light** | Turning it on always starts on white. Off is off. Relay color lights (Jandy, Pentair, Hayward) pick colors by switching power, so for those a note says the light may cycle on and off a few times. |
+| **Mode: Pool / Hot Tub** | A two-segment switch at the top; the chosen one is a raised tile (blue for Pool, warm for Hot Tub). Hot Tub runs Hot Tub On, Pool runs Hot Tub Off (below). |
+| **Hot Tub On** (Spa Mode) | Runs the Hot Tub On steps in order. By default: filter pump on (only if it's off), spa mode on, lower the spa set point to `SPA_MAX` if it's above, spa heat on (so Temp Control reads High Heat). Before it runs from pool mode, the pool's Temp Control setting is remembered (in `temp_control.json` next to the settings file, so a restart doesn't lose it). Every step is checked against the panel before anything is sent, and the panel is read again after each step, so the next step decides from what the previous one (say, a OneTouch scene) actually did. A failing step stops the run and the page says which ("Hot Tub On stopped at step 2 of 4 …"). The Hot Tub switch on the main page shows the panel's spa mode, so a custom Hot Tub On should include a `spa_pump on` step (or a scene that turns spa mode on), or the switch won't show On afterwards. |
+| **Hot Tub Off** (Pool Mode) | Runs the Hot Tub Off steps. By default: spa heat off, then spa mode off; the filter pump schedule is left alone. Then Temp Control goes back to the pool setting remembered by Hot Tub On, unless a guest changed Temp Control while the hot tub was on (then nothing is restored). |
+| **Temp Control** | Pool: **Off** / **Maintain** / **High Heat**; Hot Tub: **Off** / **High Heat** (`POST /api/temp_control`). Off turns the heat pump, pool heater and spa heater off. Maintain runs the heat pump/chiller only (heat and chill set points), and only while the air is 60° or warmer; below that the button says "Disabled" and the server refuses it. High Heat runs the gas heater: the pool heater in pool mode, the spa heater in hot tub mode, with the heat pump off. The setting shown is read from the panel (pool heater on = High Heat, else heat pump on = Maintain, else Off; in hot tub mode, spa heater on = High Heat). Heaters are only switched when they're not already right. |
+| **Light** | Turning it on always starts on white. Off is off. Relay color lights (Jandy, Pentair, Hayward) pick colors by switching power, so for those a note says the light may cycle on and off. |
 | **Light color** | The light's own color list (Jandy WaterColors, Pentair, Hayward, …). The panel's white ("Alpine White", "Cloud White") is shown as **White**. |
 | **Spa Set Temp** | `spa_set_point`, from `SPA_MIN` to `SPA_MAX`. |
-| **Pool Set Temp** | One bar with two handles: **Heat** (the low set point, `pool_set_point`) and **Chill** (the high one, `pool_chill_set_point`; heat pumps with chill only). |
-| **Guest toggles** (by default Bubbles / Spillover / Water Features) | Switch their device on or off (`POST /api/toggle`). Each shows in Pool mode, Spa mode or both. Toggles marked as conflicting can't both be on: the other one is greyed out with "Turn off … first", and the server refuses it too. By default Spillover and Water Features conflict. |
+| **Pool Set Temp** | Follows Temp Control. Maintain: one bar with two handles, **Heat** (the low set point, `pool_set_point`) and **Chill** (the high one, `pool_chill_set_point`; heat pumps with chill only). High Heat: Heat only (the hidden Chill is still kept at least the spread above it). Off: dimmed and locked. |
+| **Guest toggles** (by default Bubbles / Spillover / Water Features) | Switch their device on or off (`POST /api/toggle`). Each shows in Pool mode, Spa mode or both. Toggles marked as conflicting can't both be on: the other one is greyed out with "Turn off … first", and the server refuses it too. By default Spillover and Water Features conflict. Spillover and Water Features also can't be turned on while the pool cover is closed or partly open ("Disabled while cover is closed."); turning them off always works. |
 | **Water Temp / Air Temp** | `spa_temp` or `pool_temp` (depending on the mode) / `air_temp`. |
 | **Weather** | An [Open-Meteo](https://open-meteo.com) forecast for the next 6 hours (temperature, chance of rain, cloud cover, humidity), cached for 10 minutes. |
-| **Swim rating** | One sentence under the forecast, e.g. "**Perfect** for swimming: 84° water, sunny and calm." It combines the Jandy's pool water temperature with the forecast's feels-like temperature, wind, humidity, clouds, day/night and upcoming rain or storms (`app/comfort.py`). Storms always override. Without a fresh water reading (pump off, spa mode, controller offline) it rates the air conditions and says why. |
 
 The dot next to the title shows whether the server can reach your pool controller: green
 when it can, red when it can't.
 
-**Pool cover hint.** While the panel reports the pool cover as closed (`cover_pool` = `1`),
-a line under the pool-mode toggles says the panel may block some pool features while covered. It
-only informs: the toggles stay usable, because the `0` = uncovered reading hasn't been
-confirmed on a real panel yet. Turn it off with `POOL_COVER_HINT=0`.
+**Pool cover lock.** While the panel reports the pool cover as closed (`cover_pool` = `1`,
+confirmed on a real panel) or anything other than `0` (open), taken as partly open,
+Spillover and Water Features are greyed out with "Disabled while cover is closed." (or
+"partially open"), and the server refuses turning them on. Turn the lock off with
+`POOL_COVER_HINT=0` if your panel's cover reading is wrong.
 
 ## Settings (the gear)
 
@@ -254,7 +256,7 @@ a few seconds.
 
 | Part | What it sets |
 |---|---|
-| **Main page** | Which parts guests see: weather card, 6-hour forecast chart, swim rating, water/air temperature, Hot Tub On / Off buttons, light switch, light color, set temperatures, guest toggles. These only hide things on the page; the server doesn't enforce them |
+| **Main page** | Which parts guests see: weather card, 6-hour forecast chart, water/air temperature, Mode switch (Pool / Hot Tub), light switch, light color, set temperatures, guest toggles. These only hide things on the page; the server doesn't enforce them |
 | **Temperature limits** | Spa lowest/highest, pool heat lowest/highest, pool chill highest, and how far chill stays above heat. Checked as you type with the server's rules (whole numbers, 34-104, lowest ≤ highest, heat lowest + spread ≤ chill highest) |
 | **Hot Tub On / Off** | The steps each button runs, in order (up to 12): switch a pump, heater, heat pump, aux or variable-speed pump on/off; turn a OneTouch scene on/off; turn a light on, optionally with an effect; or cap the spa set point (it only ever lowers it, and never above the spa limit's highest). Add, remove and reorder steps |
 | **Guest toggles** | Up to 20 switches for guests: a label, a device (aux circuits, lights and OneTouch scenes, plus the devices the `JANDY_*_DEVICE` mapping gave Bubbles, Spillover and Water Features), Pool and/or Spa mode, and which other toggles it can't be on with (always both ways). A device mapped to the filter pump, spa mode, spa heater or pool heater can never be a guest toggle (refused on Save, and at the switch). A OneTouch scene can, but Save warns you: a scene can switch pumps and heaters, and guests will be able to run it |
@@ -346,7 +348,9 @@ showing their age. The view never includes serials, account details or session I
 
 In `/api/state` this is `"equipment": {"groups": [{"id", "title", "note", "rows": [{"id",
 "label", "value", "warn"}]}]}`. Group and row ids are stable; see `app/equipment.py`.
-`pool.covered` (true, false or null) and `pool.cover_hint` drive the cover hint.
+`pool.cover` (`"closed"`, `"partially_open"`, `"open"` or null) and each toggle's
+`cover_blocked` drive the cover lock; `temp_control` (`setting`, `options`,
+`maintain_blocked`: `"air"`, `"mode"`, `"no_heatpump"` or null) drives Temp Control.
 
 ## Safety, and how it talks to the Jandy
 
@@ -501,7 +505,6 @@ Where things are:
 - `app/backends/mock.py`: the pretend pool.
 - `app/equipment.py`: the read-only Equipment status rows.
 - `app/weather.py`: the forecast.
-- `app/comfort.py`: the swim rating (bands and rules documented in the module).
 - `app/discover.py`: the read-only device lister.
 - `app/config_store.py`: the saved Settings (validation, defaults, `CONFIG_PATH`).
 - `app/advanced.py`, `app/owner_auth.py`: the owner controls and the PIN gate.

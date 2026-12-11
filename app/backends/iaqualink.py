@@ -323,6 +323,7 @@ class IAqualinkBackend:
             # Relay color lights pick a color by switching power on and off; ICL zones don't.
             light_cycles=isinstance(light, IaquaColorLight),
             pool_covered=equipment.pool_covered(self._home),
+            pool_cover=equipment.pool_cover(self._home),
             equipment=self._equipment(),
             advanced=self._advanced(),
         )

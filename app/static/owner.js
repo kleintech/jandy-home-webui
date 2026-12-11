@@ -1208,8 +1208,8 @@
 
   function mainForm(ro) {
     const LABELS = {
-      weather: 'Weather card', weather_chart: '6-hour forecast chart', swim: 'Swim rating',
-      temps: 'Water and air temperature', mode_switch: 'Hot Tub On / Off buttons', light: 'Light switch',
+      weather: 'Weather card', weather_chart: '6-hour forecast chart',
+      temps: 'Water and air temperature', mode_switch: 'Mode switch (Pool / Hot Tub)', light: 'Light switch',
       light_color: 'Light color', setpoints: 'Set temperatures', toggles: 'Guest toggles',
     };
     const mp = doc.main_page;

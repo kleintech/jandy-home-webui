@@ -31,6 +31,10 @@ class ToggleReq(BaseModel):
     id: str = Field(min_length=1, max_length=30)
     on: StrictBool
 
+class TempControl(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    setting: str = Field(min_length=1, max_length=20)
+
 class Color(BaseModel):
     color: str
 
@@ -155,6 +159,10 @@ def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate |
     @app.post("/api/pool/water_features")
     async def water_features(body: OnOff):
         return await call(svc().set_water_features(body.on))
+
+    @app.post("/api/temp_control")
+    async def temp_control(body: TempControl):
+        return await call(svc().set_temp_control(body.setting))
 
     @app.post("/api/toggle")
     async def toggle(body: ToggleReq):

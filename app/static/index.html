@@ -46,6 +46,17 @@
   <main>
     <section id="weather" class="card" aria-label="Weather" hidden></section>
 
+    <!-- Mode: pool or hot tub. The chosen segment is a raised tile on a sunken
+         track; only the hot tub uses the warm colour. -->
+    <section id="mode-card" class="card" aria-labelledby="mode-h">
+      <h2 id="mode-h" class="subhead sec-head">Mode</h2>
+      <div class="segmented" id="mode-switch" role="group" aria-labelledby="mode-h">
+        <button id="mode-pool" class="seg" type="button" aria-pressed="true" data-target="pool" data-kind="pool"><span class="seg-main"><svg class="seg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 8c2 0 2-2 5-2s3 2 5 2 2-2 5-2 3 2 5 2M2 13c2 0 2-2 5-2s3 2 5 2 2-2 5-2 3 2 5 2M2 18c2 0 2-2 5-2s3 2 5 2 2-2 5-2 3 2 5 2"/></svg>Pool</span></button>
+        <button id="mode-spa" class="seg" type="button" aria-pressed="false" data-target="spa" data-kind="warm"><span class="seg-main"><svg class="seg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12h18v3a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5v-3zM6 20l-1 2M18 20l1 2M8 8c0-1 1-1 1-2s-1-1-1-2M12 8c0-1 1-1 1-2s-1-1-1-2M16 8c0-1 1-1 1-2s-1-1-1-2"/></svg>Hot Tub</span></button>
+      </div>
+      <p id="busy" class="status" role="status" hidden><span class="spinner" aria-hidden="true"></span><span id="busy-text"></span></p>
+    </section>
+
     <section id="function-card" class="card" aria-label="Function">
       <div class="temps" id="temps">
         <div class="temp">
@@ -57,12 +68,6 @@
           <div class="temp-num" id="air-cur">--</div>
         </div>
       </div>
-
-      <div class="segmented" id="mode-switch" role="group" aria-label="Mode">
-        <button id="mode-pool" class="seg" type="button" aria-pressed="true" data-target="pool" aria-label="Hot tub off, Pool Mode"><span class="seg-main">Hot Tub Off</span><span class="seg-sub">Pool Mode</span></button>
-        <button id="mode-spa" class="seg" type="button" aria-pressed="false" data-target="spa" aria-label="Hot tub on, Spa Mode"><span class="seg-main">Hot Tub On</span><span class="seg-sub">Spa Mode</span></button>
-      </div>
-      <p id="busy" class="status" role="status" hidden><span class="spinner" aria-hidden="true"></span><span id="busy-text"></span></p>
 
       <!-- Two side-by-side buttons that split the row with no gap between them:
            "Light" + switch toggles the light; "Color" + circle opens the sheet. -->
@@ -76,11 +81,25 @@
           <span class="chip-swatch color-circle" id="light-swatch" aria-hidden="true"></span>
         </button>
       </div>
-      <p id="light-note" class="note light-note" hidden>Light may cycle on and off a few times when turned on or changing color.</p>
+      <p id="light-note" class="note light-note" hidden>Light may cycle on and off when turned on or changing color.</p>
     </section>
 
     <section id="options-card" class="card" aria-label="Options">
       <div id="setpoints">
+      <!-- Temp Control: which heat sources run. Pool: Off / Maintain (heat pump
+           and chiller) / High Heat (gas heater). Hot tub: Off / High Heat. Set Temp
+           below follows it. Hidden when the server doesn't send temp_control. -->
+      <div id="temp-ctl" class="temp-ctl" hidden>
+        <h2 id="tc-h" class="subhead sec-head">Temp Control - Pool</h2>
+        <div class="segmented" id="tc-switch" role="group" aria-labelledby="tc-h">
+          <button id="tc-off" class="seg" type="button" aria-pressed="false" data-setting="off" data-kind="neutral"><span class="seg-main">Off</span></button>
+          <button id="tc-maintain" class="seg" type="button" aria-pressed="false" data-setting="maintain" data-kind="pool" aria-describedby="tc-note"><span class="seg-main">Maintain</span><span class="seg-sub" id="tc-maintain-sub" hidden>Disabled</span></button>
+          <button id="tc-high" class="seg" type="button" aria-pressed="false" data-setting="high_heat" data-kind="warm"><span class="seg-main">High Heat</span></button>
+        </div>
+        <p id="tc-note" class="note tc-note" hidden>Maintain disabled: Air temp too low.</p>
+        <div class="tc-rule" aria-hidden="true"></div>
+      </div>
+      <div id="set-temp" class="set-temp">
       <h2 class="subhead set-head">Set Temp</h2>
       <!-- Spa mode: one set point. Phones: number above the bar; wider: number right of it. -->
       <div class="sp spa-sp" id="spa-col">
@@ -114,13 +133,14 @@
         </div>
       </div>
       <p class="note" id="spread-note" hidden></p>
+      </div>
 
       </div>
 
       <!-- Guest toggles, drawn by app.js from state.toggles (which ones, their
            labels, modes and conflicts come from Settings → Guest toggles). -->
       <div id="toggles" class="toggles"></div>
-      <p class="hint cover-hint" id="cover-hint" hidden>The pool cover is closed — the panel may block some pool features while covered.</p>
+      <p class="hint cover-hint" id="cover-hint" hidden>Disabled while cover is closed.</p>
     </section>
 
   </main>

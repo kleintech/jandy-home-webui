@@ -81,7 +81,6 @@ class _M(BaseModel):
 class MainPage(_M):
     weather: StrictBool = True
     weather_chart: StrictBool = True
-    swim: StrictBool = True
     temps: StrictBool = True
     mode_switch: StrictBool = True
     light: StrictBool = True
