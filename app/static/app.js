@@ -387,9 +387,6 @@
   el.toast.addEventListener('click', () => { el.toast.hidden = true; });
 
   // ---------- derived limits ----------
-  // Heat is the LOW set point, Chill the HIGH one; chill >= heat + spread.
-  // Ranges come from the server; anything missing falls back to the other side's
-  // limits (or wide defaults) so the sliders stay usable on an older backend.
   /** Temp Control setting as shown (local change first); null on an older server. */
   function tempSetting() {
     if (!state || !state.temp_control) return null;
@@ -409,6 +406,9 @@
   /** Whether the Chill thumb and number are on screen. */
   const showChill = (L) => !!(L && L.chill && !L.heatOnly);
 
+  // Heat is the LOW set point, Chill the HIGH one; chill >= heat + spread.
+  // Ranges come from the server; anything missing falls back to the other side's
+  // limits (or wide defaults) so the sliders stay usable on an older backend.
   function poolLimitsAll() {
     const p = state.pool;
     const spread = Math.max(0, num(p.min_spread) ?? 0);
@@ -618,6 +618,8 @@
 
   el.poolBar.addEventListener('pointerdown', (e) => {
     if (gesture || !controlsEnabled() || !state || !state.pool) return;
+    // Temp Control Off locks the set points (the bar is drawn .disabled).
+    if (el.poolBar.classList.contains('disabled')) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (e.pointerType === 'mouse') e.preventDefault();   // no text selection
     const G = barGeom();
@@ -961,7 +963,6 @@
       if (cover) covered = cover;
       const blocker = on || cover ? null : blockedBy(t);
       renderToggle(b, on, { enabled: connected && !blocker && !cover, pending: isPending(toggleGroup(t)) });
-      b.classList.toggle('cover-off', !!cover);
       hint.hidden = !blocker;
       hint.textContent = blocker ? `Turn off ${blocker} first` : '';
     }
@@ -1073,6 +1074,10 @@
       if (maintainOff) el.tcMaintain.disabled = true;
       el.tcMaintainSub.hidden = !maintainOff;
       el.tcNote.hidden = !maintainOff || el.tcMaintain.hidden;
+      // Only describe Maintain by the note while it applies (a hidden element that
+      // is referenced still gives the button its description).
+      if (el.tcNote.hidden) el.tcMaintain.removeAttribute('aria-describedby');
+      else el.tcMaintain.setAttribute('aria-describedby', 'tc-note');
     }
     const tempOff = setting === 'off';
     el.setTemp.classList.toggle('off', tempOff);

@@ -184,8 +184,9 @@ def build(
     cover = _text(h.get("cover_pool"))
     covered = pool_covered(h)
     group("cover", "Pool cover", [
+        # Same reading as the cover lock: any other code counts as partly open.
         _row("cover", "Pool cover", "Closed (covered)" if covered
-             else "Open (uncovered)" if covered is False else f"Unknown ({cover})")
+             else "Open (uncovered)" if covered is False else f"Partially open ({cover})")
         if cover else None,
     ], COVER_NOTE)
 

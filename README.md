@@ -180,9 +180,9 @@ data is fetched.
 | Control | On the Jandy |
 |---|---|
 | **Mode: Pool / Hot Tub** | A two-segment switch at the top; the chosen one is a raised tile (blue for Pool, warm for Hot Tub). Hot Tub runs Hot Tub On, Pool runs Hot Tub Off (below). |
-| **Hot Tub On** (Spa Mode) | Runs the Hot Tub On steps in order. By default: filter pump on (only if it's off), spa mode on, lower the spa set point to `SPA_MAX` if it's above, spa heat on (so Temp Control reads High Heat). Before it runs from pool mode, the pool's Temp Control setting is remembered (in `temp_control.json` next to the settings file, so a restart doesn't lose it). Every step is checked against the panel before anything is sent, and the panel is read again after each step, so the next step decides from what the previous one (say, a OneTouch scene) actually did. A failing step stops the run and the page says which ("Hot Tub On stopped at step 2 of 4 …"). The Hot Tub switch on the main page shows the panel's spa mode, so a custom Hot Tub On should include a `spa_pump on` step (or a scene that turns spa mode on), or the switch won't show On afterwards. |
-| **Hot Tub Off** (Pool Mode) | Runs the Hot Tub Off steps. By default: spa heat off, then spa mode off; the filter pump schedule is left alone. Then Temp Control goes back to the pool setting remembered by Hot Tub On, unless a guest changed Temp Control while the hot tub was on (then nothing is restored). |
-| **Temp Control** | Pool: **Off** / **Maintain** / **High Heat**; Hot Tub: **Off** / **High Heat** (`POST /api/temp_control`). Off turns the heat pump, pool heater and spa heater off. Maintain runs the heat pump/chiller only (heat and chill set points), and only while the air is 60° or warmer; below that the button says "Disabled" and the server refuses it. High Heat runs the gas heater: the pool heater in pool mode, the spa heater in hot tub mode, with the heat pump off. The setting shown is read from the panel (pool heater on = High Heat, else heat pump on = Maintain, else Off; in hot tub mode, spa heater on = High Heat). Heaters are only switched when they're not already right. |
+| **Hot Tub On** (Spa Mode) | Runs the Hot Tub On steps in order. By default: filter pump on (only if it's off), spa mode on, lower the spa set point to `SPA_MAX` if it's above, spa heat on (so Temp Control reads High Heat). Before it runs from pool mode, the pool heater and heat pump states are remembered (in `temp_control.json` next to the settings file, so a restart doesn't lose it). Every step is checked against the panel before anything is sent, and the panel is read again after each step, so the next step decides from what the previous one (say, a OneTouch scene) actually did. A failing step stops the run and the page says which ("Hot Tub On stopped at step 2 of 4 …"). The Hot Tub switch on the main page shows the panel's spa mode, so a custom Hot Tub On should include a `spa_pump on` step (or a scene that turns spa mode on), or the Hot Tub segment won't be selected afterwards. |
+| **Hot Tub Off** (Pool Mode) | Runs the Hot Tub Off steps. By default: spa heat off, then spa mode off; the filter pump schedule is left alone. Then the pool heater and heat pump go back to how Hot Tub On found them, unless a guest changed Temp Control while the hot tub was on (then nothing is restored). The heat pump isn't turned back on while the air is below 60°. This happens once: a Hot Tub On that never reached spa mode, or a restore that fails, leaves nothing for a later Hot Tub Off. |
+| **Temp Control** | Pool: **Off** / **Maintain** / **High Heat**; Hot Tub: **Off** / **High Heat** (`POST /api/temp_control`). Off turns the heat pump, pool heater and spa heater off. Maintain runs the heat pump/chiller only (heat and chill set points), and only while the air is 60°F or warmer (a °C panel's reading is converted); below that the button says "Disabled" and the server refuses it. High Heat runs the gas heater: the pool heater in pool mode, the spa heater in hot tub mode, with the heat pump off. The setting shown is read from the panel (pool heater on = High Heat, else heat pump on = Maintain, else Off; in hot tub mode, spa heater on = High Heat). Heaters are only switched when they're not already right. |
 | **Light** | Turning it on always starts on white. Off is off. Relay color lights (Jandy, Pentair, Hayward) pick colors by switching power, so for those a note says the light may cycle on and off. |
 | **Light color** | The light's own color list (Jandy WaterColors, Pentair, Hayward, …). The panel's white ("Alpine White", "Cloud White") is shown as **White**. |
 | **Spa Set Temp** | `spa_set_point`, from `SPA_MIN` to `SPA_MAX`. |
@@ -195,8 +195,9 @@ The dot next to the title shows whether the server can reach your pool controlle
 when it can, red when it can't.
 
 **Pool cover lock.** While the panel reports the pool cover as closed (`cover_pool` = `1`,
-confirmed on a real panel) or anything other than `0` (open), taken as partly open,
-Spillover and Water Features are greyed out with "Disabled while cover is closed." (or
+confirmed on a real panel) or any other non-empty value except `0` (open), taken as partly
+open, the guest toggles that drive the Spillover and Water Features devices
+(`JANDY_SPILLOVER_DEVICE` / `JANDY_WATER_FEATURES_DEVICE`, whatever their label) are greyed out with "Disabled while cover is closed." (or
 "partially open"), and the server refuses turning them on. Turn the lock off with
 `POOL_COVER_HINT=0` if your panel's cover reading is wrong.
 
@@ -256,7 +257,7 @@ a few seconds.
 
 | Part | What it sets |
 |---|---|
-| **Main page** | Which parts guests see: weather card, 6-hour forecast chart, water/air temperature, Mode switch (Pool / Hot Tub), light switch, light color, set temperatures, guest toggles. These only hide things on the page; the server doesn't enforce them |
+| **Main page** | Which parts guests see: weather card, 6-hour forecast chart, water/air temperature, Mode switch (Pool / Hot Tub), light switch, light color, Temp Control and set temperatures, guest toggles. These only hide things on the page; the server doesn't enforce them |
 | **Temperature limits** | Spa lowest/highest, pool heat lowest/highest, pool chill highest, and how far chill stays above heat. Checked as you type with the server's rules (whole numbers, 34-104, lowest ≤ highest, heat lowest + spread ≤ chill highest) |
 | **Hot Tub On / Off** | The steps each button runs, in order (up to 12): switch a pump, heater, heat pump, aux or variable-speed pump on/off; turn a OneTouch scene on/off; turn a light on, optionally with an effect; or cap the spa set point (it only ever lowers it, and never above the spa limit's highest). Add, remove and reorder steps |
 | **Guest toggles** | Up to 20 switches for guests: a label, a device (aux circuits, lights and OneTouch scenes, plus the devices the `JANDY_*_DEVICE` mapping gave Bubbles, Spillover and Water Features), Pool and/or Spa mode, and which other toggles it can't be on with (always both ways). A device mapped to the filter pump, spa mode, spa heater or pool heater can never be a guest toggle (refused on Save, and at the switch). A OneTouch scene can, but Save warns you: a scene can switch pumps and heaters, and guests will be able to run it |
@@ -334,7 +335,7 @@ section, the ☰ menu and the gear show how many there are ("2 alerts").
 
 | Group | Rows |
 |---|---|
-| Pool cover | Closed (covered) / Open (uncovered), from `cover_pool` |
+| Pool cover | Closed (covered) / Open (uncovered) / Partially open (any other code), from `cover_pool` |
 | Pumps & heat | Filter pump, Spa mode, Spa heater, Pool heater, Solar heater (Off / Heating / On, idle), Heat pump (Off / On, idle / Running), Heat pump mode, Heat pump alert (amber) |
 | Salt cell | Status (Standby, Running, Boosting, Boost paused; anything else is shown as reported and flagged as a possible fault), output % |
 | Water chemistry | Pool/spa salinity, pH, ORP, only if the panel reports them |
@@ -351,6 +352,7 @@ In `/api/state` this is `"equipment": {"groups": [{"id", "title", "note", "rows"
 `pool.cover` (`"closed"`, `"partially_open"`, `"open"` or null) and each toggle's
 `cover_blocked` drive the cover lock; `temp_control` (`setting`, `options`,
 `maintain_blocked`: `"air"`, `"mode"`, `"no_heatpump"` or null) drives Temp Control.
+`pool.covered` and `pool.cover_hint` are still sent for older pages.
 
 ## Safety, and how it talks to the Jandy
 

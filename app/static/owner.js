@@ -1210,7 +1210,7 @@
     const LABELS = {
       weather: 'Weather card', weather_chart: '6-hour forecast chart',
       temps: 'Water and air temperature', mode_switch: 'Mode switch (Pool / Hot Tub)', light: 'Light switch',
-      light_color: 'Light color', setpoints: 'Set temperatures', toggles: 'Guest toggles',
+      light_color: 'Light color', setpoints: 'Temp Control and set temperatures', toggles: 'Guest toggles',
     };
     const mp = doc.main_page;
     return [

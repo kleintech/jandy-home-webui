@@ -100,8 +100,6 @@
     return ICONS[k] || ICONS.cloudy;
   }
 
-
-
   // ------------------------------------------------------------------ render
 
   function render() {
@@ -270,7 +268,6 @@
 
     var s = svg("svg", { viewBox: "0 0 " + W + " " + H, width: W, height: H, role: "img",
                          "aria-label": ariaSummary(rows) });
-
 
     // Left axis: temperature in degrees (text color); right axis: % (muted).
     for (var q = 0; q <= 4; q++) {

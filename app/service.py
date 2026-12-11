@@ -83,7 +83,6 @@ SCENE_KEY = re.compile(r"onetouch_\d{1,2}")
 #   high_heat the gas heater: pool heater in pool mode, spa heater in spa mode
 TEMP_SETTINGS = ("off", "maintain", "high_heat")
 HEATPUMP_KEY = "heatpump"
-TEMP_LABELS = {"off": "Off", "maintain": "Maintain", "high_heat": "High Heat"}
 MAINTAIN_MIN_AIR_F = 60
 # Guest toggles that the pool cover blocks (by the device role they drive).
 COVER_BLOCKED_ROLES = ("spillover", "water_features")
@@ -124,12 +123,12 @@ class PoolService:
         self.busy: str | None = None
         self._lock = asyncio.Lock()
         self._poller: asyncio.Task | None = None
-        # Pool Temp Control setting from before Hot Tub On; None = nothing to restore.
+        # Pool heat sources from before Hot Tub On; None = nothing to restore.
         # Kept next to the settings file so a restart while the hot tub runs still
         # restores it.
         cfg_path = getattr(self.config, "path", None)
         self._restore_path: Path | None = Path(cfg_path).parent / RESTORE_FILE if cfg_path else None
-        self._restore: str | None = self._load_restore()
+        self._restore: dict[str, bool | None] | None = self._load_restore()
 
     # ---- lifecycle -----------------------------------------------------------------
 
@@ -445,10 +444,17 @@ class PoolService:
             return "mode"
         if self._heatpump_on() is None:
             return "no_heatpump"
-        air = self.snap.air_temp
+        air = self._air_f()
         if air is None or air < MAINTAIN_MIN_AIR_F:
             return "air"
         return None
+
+    def _air_f(self) -> float | None:
+        """Air temperature in °F (a °C panel's reading converted), or None."""
+        a = self.snap.air_temp
+        if not isinstance(a, (int, float)):
+            return None
+        return a * 9 / 5 + 32 if str(self.snap.unit or "F").upper().startswith("C") else float(a)
 
     def temp_control_state(self) -> dict[str, Any]:
         spa = self.snap.spa_mode
@@ -459,7 +465,7 @@ class PoolService:
             "maintain_min_air": MAINTAIN_MIN_AIR_F,
         }
 
-    def _load_restore(self) -> str | None:
+    def _load_restore(self) -> dict[str, bool | None] | None:
         if self._restore_path is None:
             return None
         try:
@@ -469,10 +475,14 @@ class PoolService:
         except (OSError, ValueError, AttributeError) as exc:
             log.warning("ignoring %s: %s", self._restore_path, exc)
             return None
-        return v if v in TEMP_SETTINGS else None
+        if (isinstance(v, dict) and isinstance(v.get("pool_heater"), bool)
+                and (v.get("heatpump") is None or isinstance(v.get("heatpump"), bool))):
+            return {"pool_heater": v["pool_heater"], "heatpump": v.get("heatpump")}
+        log.warning("ignoring %s: unexpected contents", self._restore_path)
+        return None
 
-    def _save_restore(self, value: str | None) -> None:
-        """Remember (or forget) the pool setting to restore. A failed write is
+    def _save_restore(self, value: dict[str, bool | None] | None) -> None:
+        """Remember (or forget) the pool heat sources to restore. A failed write is
         logged, never fatal: the in-memory value still works until a restart."""
         self._restore = value
         if self._restore_path is None:
@@ -784,11 +794,14 @@ class PoolService:
                     log.warning("%s step %d (%s): %s", name, i, st, problem)
                     raise RuleError(f"{name} can't run: step {i} of {n} ({self.describe_step(st)}): "
                                     f"{problem}; check Settings")
-            # Hot Tub On from pool mode remembers the pool Temp Control setting;
-            # Hot Tub Off restores it only when the panel really was in spa mode.
+            # Hot Tub On from pool mode remembers the pool heat sources (pool
+            # heater, heat pump) as they are, so Hot Tub Off can put back exactly
+            # that, including combinations Temp Control can't name.
             was_spa = self.snap.spa_mode
-            if mode == "spa" and not was_spa:
-                self._save_restore(self.temp_control_setting())
+            saving = mode == "spa" and not was_spa
+            if saving:
+                self._save_restore({"pool_heater": bool(self.snap.pool_heater),
+                                    "heatpump": self._heatpump_on()})
             self.busy = mode
             try:
                 for i, st in enumerate(steps, 1):
@@ -815,36 +828,57 @@ class PoolService:
                                             "the steps after it weren't run") from exc
                 # Hot Tub On sends exactly its steps (the default ones turn the spa
                 # heater on, which is High Heat). Hot Tub Off then puts back the pool
-                # setting remembered above.
+                # heat sources remembered above.
                 if mode == "pool" and was_spa and self._restore is not None:
-                    if await self._temp_after_sequence(name, self._restore, False):
-                        self._save_restore(None)
+                    await self._restore_pool_heat(name)
             finally:
                 self.busy = None
+                # A Hot Tub On that never reached spa mode leaves nothing to restore
+                # (a later Hot Tub Off must not apply a leftover).
+                if saving and not self.snap.spa_mode:
+                    self._save_restore(None)
 
         return await self._run(action)
 
-    async def _temp_after_sequence(self, name: str, setting: str, spa: bool) -> bool:
-        """After Hot Tub On / Off: put Temp Control at `setting` (High Heat for the hot
-        tub, the remembered pool setting after it). False (nothing sent) when the
-        panel isn't in the mode the sequence was meant to reach."""
+    async def _restore_pool_heat(self, name: str) -> None:
+        """After Hot Tub Off: put the pool heater and heat pump back as they were
+        before Hot Tub On. One-shot: the saved state is dropped first, so a failure
+        never leaves a leftover for a later Hot Tub Off. The heat pump is not turned
+        back on while the air is too cold for Maintain."""
+        saved = self._restore
+        self._save_restore(None)
+        if saved is None:
+            return
         if not await self._refresh_between_steps():
-            raise RuleError(f"{name} finished, but the controller didn't report its state; "
-                            "Temp Control wasn't set")
-        if self.snap.spa_mode != spa:
-            log.warning("%s: panel not in %s mode afterwards; Temp Control left alone",
-                        name, "spa" if spa else "pool")
-            return False
+            raise RuleError(f"{name} finished (the hot tub is off), but the controller didn't "
+                            "report its state, so Temp Control wasn't put back")
+        if self.snap.spa_mode:
+            log.warning("%s: panel still in spa mode; Temp Control not put back", name)
+            return
+        want_hp = saved.get("heatpump")
+        if want_hp and self._maintain_blocker() == "air":
+            log.info("%s: heat pump left off (air below %s°F)", name, MAINTAIN_MIN_AIR_F)
+            want_hp = False
+        hp_known = self._heatpump_on() is not None
+        has_pool = "pool_heater" in self._switch_keys()
+        want_pool = bool(saved.get("pool_heater")) and has_pool
         try:
-            await self._apply_temp(setting, spa)
+            # Off first, then on; _ensure/_ensure_key skip what is already right.
+            if has_pool and not want_pool:
+                await self._ensure("pool_heater", False)
+            if hp_known and want_hp is False:
+                await self._ensure_key(HEATPUMP_KEY, False)
+            if hp_known and want_hp:
+                await self._ensure_key(HEATPUMP_KEY, True)
+            if want_pool:
+                await self._ensure("pool_heater", True)
         except RuleError as exc:
-            raise RuleError(f"{name} finished, but Temp Control couldn't be set to "
-                            f"{TEMP_LABELS[setting]}: {exc}") from exc
+            raise RuleError(f"{name} finished (the hot tub is off), but Temp Control "
+                            f"couldn't be put back: {exc}") from exc
         except Exception as exc:
-            log.warning("%s: Temp Control %s failed: %r", name, setting, exc)
-            raise SequenceError(f"{name} finished, but Temp Control couldn't be set to "
-                                f"{TEMP_LABELS[setting]}") from exc
-        return True
+            log.warning("%s: putting Temp Control back failed: %r", name, exc)
+            raise SequenceError(f"{name} finished (the hot tub is off), but Temp Control "
+                                "couldn't be put back") from exc
 
     async def set_light(self, on: bool) -> dict[str, Any]:
         async def action() -> None:

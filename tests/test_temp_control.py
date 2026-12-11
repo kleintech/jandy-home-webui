@@ -106,6 +106,15 @@ class TestMaintainRules:
         assert set_tc(client, "maintain").status_code == 409
         assert heat_calls(backend) == []
 
+    def test_celsius_panel_air_is_converted(self, client, backend):
+        # Bug: a °C panel's 20° air compared with 60, so Maintain is never allowed.
+        backend.extra["heatpump"] = False
+        backend.state.unit = "C"
+        backend.state.air_temp = 20  # 68°F
+        assert tc(client)["maintain_blocked"] is None
+        backend.state.air_temp = 15  # 59°F
+        assert tc(client)["maintain_blocked"] == "air"
+
     def test_refused_in_spa_mode(self, client, backend):
         backend.state.spa_mode = True
         backend.extra["heatpump"] = False
@@ -184,7 +193,8 @@ class TestHotTubRestore:
         backend.state.pool_heater = True  # High Heat
         with make_client(backend, tmp_path) as c:
             c.post("/api/mode", json={"mode": "spa"})
-        assert json.loads((tmp_path / "temp_control.json").read_text()) == {"restore": "high_heat"}
+        assert json.loads((tmp_path / "temp_control.json").read_text()) == {
+            "restore": {"pool_heater": True, "heatpump": False}}
         backend.state.pool_heater = False
         with make_client(backend, tmp_path) as c:
             c.post("/api/mode", json={"mode": "pool"})
@@ -194,11 +204,65 @@ class TestHotTubRestore:
     def test_hot_tub_off_from_pool_mode_does_not_apply_a_leftover(self, client, backend, tmp_path):
         # Bug: a remembered setting from a Hot Tub On that never reached spa mode is
         # applied by a later Hot Tub Off pressed in pool mode.
-        (tmp_path / "temp_control.json").write_text('{"restore": "high_heat"}')
+        (tmp_path / "temp_control.json").write_text(
+            '{"restore": {"pool_heater": true, "heatpump": false}}')
         backend.extra["heatpump"] = False
         with make_client(backend, tmp_path) as c:
             c.post("/api/mode", json={"mode": "pool"})
         assert heat_calls(backend) == []
+
+    def test_gas_heater_and_heat_pump_both_on_come_back_both_on(self, client, backend):
+        # Bug: the remembered state squashed to "High Heat", so Hot Tub Off turned off
+        # a heat pump the owner runs alongside the gas heater.
+        backend.state.pool_heater = True
+        backend.extra["heatpump"] = True
+        client.post("/api/mode", json={"mode": "spa"})
+        backend.calls.clear()
+        client.post("/api/mode", json={"mode": "pool"})
+        assert ("heatpump", False) not in heat_calls(backend)
+        assert backend.extra["heatpump"] is True and backend.state.pool_heater is True
+
+    def test_second_hot_tub_on_keeps_the_first_saved_state(self, client, backend):
+        # Bug: Hot Tub On pressed again while in spa overwrites the saved pool state
+        # with the spa-time one, so Hot Tub Off doesn't put the pool back.
+        backend.extra["heatpump"] = False
+        client.post("/api/mode", json={"mode": "spa"})
+        backend.extra["heatpump"] = True  # switched on at the panel during the soak
+        client.post("/api/mode", json={"mode": "spa"})
+        backend.calls.clear()
+        client.post("/api/mode", json={"mode": "pool"})
+        assert heat_calls(backend)[-1:] == [("heatpump", False)]
+
+    def test_failed_hot_tub_on_leaves_nothing_to_restore(self, client, backend, tmp_path):
+        # Bug: a Hot Tub On that stopped before spa mode keeps its saved state, and a
+        # later Hot Tub Off (after spa was entered at the panel) applies the leftover.
+        backend.extra["heatpump"] = False
+        real = backend.set_switch
+
+        async def boom(name, on):
+            if name == "spa_mode":
+                raise RuntimeError("cloud error")
+            await real(name, on)
+        backend.set_switch = boom
+        assert client.post("/api/mode", json={"mode": "spa"}).status_code == 502
+        backend.set_switch = real
+        assert not (tmp_path / "temp_control.json").exists()
+        backend.state.pool_heater = True  # owner lights it, then spa at the panel
+        backend.state.spa_mode = True
+        backend.calls.clear()
+        client.post("/api/mode", json={"mode": "pool"})
+        assert ("pool_heater", False) not in heat_calls(backend)
+
+    def test_heat_pump_not_restored_in_cold_air(self, client, backend):
+        # Bug: the restore bypasses the 60° rule and starts the heat pump in cold air.
+        backend.extra["heatpump"] = True
+        backend.state.air_temp = 70
+        client.post("/api/mode", json={"mode": "spa"})
+        backend.extra["heatpump"] = False
+        backend.state.air_temp = 40
+        backend.calls.clear()
+        assert client.post("/api/mode", json={"mode": "pool"}).status_code == 200
+        assert ("heatpump", True) not in heat_calls(backend)
 
     def test_corrupt_restore_file_is_ignored(self, backend, tmp_path):
         # Bug: a half-written file stops the app from starting.
@@ -226,6 +290,20 @@ class TestCover:
             assert tg["bubbles"]["cover_blocked"] is None
             for tid in ("spillover", "water_features"):
                 assert c.post("/api/toggle", json={"id": tid, "on": True}).status_code == 409
+            assert c.post("/api/pool/spillover", json={"on": True}).status_code == 409
+            assert c.post("/api/pool/water_features", json={"on": True}).status_code == 409
+        assert not [x for x in backend.calls if x[0] == "set_switch"]
+
+    def test_legacy_endpoint_locked_without_a_spillover_toggle(self, backend, tmp_path):
+        # Bug: the fallback /api/pool/spillover path (default settings whose
+        # Spillover / Water Features devices didn't resolve, so no such guest toggle)
+        # skips the cover check.
+        backend.home["cover_pool"] = "1"
+        keys = backend.switch_keys()
+        backend.switch_keys = lambda: {k: v for k, v in keys.items()
+                                       if k not in ("spillover", "water_features")}
+        with make_client(backend, tmp_path) as c:
+            assert c.app.state.svc.app_config().toggle("spillover") is None
             assert c.post("/api/pool/spillover", json={"on": True}).status_code == 409
             assert c.post("/api/pool/water_features", json={"on": True}).status_code == 409
         assert not [x for x in backend.calls if x[0] == "set_switch"]
