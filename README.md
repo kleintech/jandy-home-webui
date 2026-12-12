@@ -119,14 +119,14 @@ To update later, run `git pull && docker compose up -d --build`.
 
 ## Which setup do you have?
 
-The app reads what it can from your panel. The one thing the panel can't be trusted on is
-whether a heater is really connected, so setup asks.
+The app reads what it can from your panel. The panel can't be trusted on whether a heater is
+really connected or whether a heat pump can also cool the water, so setup asks.
 
 | Your pool | What guests see | In setup | Pretend pool |
 |---|---|---|---|
 | Pool only, no heat | Temperatures, light, your switches | "Does it have a heater?" **No** | `pool_only` |
 | Pool only, one heater (gas) | Adds Temp Control **Off / Heat** | Heater **Yes** | `pool_only` |
-| Pool only, heat pump | **Off / Heat**, or **Off / Maintain** if it can also chill | "Is there a heater besides the heat pump?" **No** | `heat_pump` |
+| Pool only, heat pump | **Off / Heat**, or **Off / Maintain** if it's also a chiller | "Is there a heater besides the heat pump?" **No**; "Is the heat pump also a chiller?" | `heat_pump` |
 | Pool and spa, one heater | Adds a **Hot Tub** switch; **Off / Heat** in both | Heater **Yes**; pick your spillover and blower as switches | `combo` |
 | Pool and spa, heat pump and gas heater | **Off / Maintain / High Heat** for the pool, **Off / High Heat** for the hot tub | Heater **Yes** | `full` |
 | Pool and spa, heat pump only | **Off / Heat** (or Maintain) for the pool; in hot tub mode just the set temperature | Heater **No** | `full`, answering **No** |
@@ -142,6 +142,9 @@ Good to know:
 - **Pool and spa with only a heat pump:** the app leaves the heat pump alone while the hot
   tub is on and lets the panel run it. If yours needs something switched on to heat the spa,
   add it to the [Hot Tub On steps](#hot-tub-on-and-off).
+- **Heat pump that is also a chiller:** answer **Yes** and guests get a **Chill** temperature
+  next to Heat; **No** hides it. Setup starts with what the panel says. Yes needs the panel to
+  report a chill set point: until it does, there's only Heat.
 - **Switches** are suggested only when a circuit's name on the panel says what it is ("Air
   Blower", "Spillover", "Waterfall", "Sheer Descents"). Give your circuits real names in the
   iAqualink app first and setup is mostly done for you. Unnamed ones ("Aux3") can be picked
@@ -202,7 +205,7 @@ was 82°), and switches are only offered for circuits with a recognizable name.
 | **Light** | Turning it on always starts on white. Off is off. Relay color lights (Jandy, Pentair, Hayward) pick colors by switching power, so for those a note says the light may cycle on and off. |
 | **Light color** | The light's own color list (Jandy WaterColors, Pentair, Hayward, …). The panel's white ("Alpine White", "Cloud White") is shown as **White**. |
 | **Set Temp** (hot tub) | `spa_set_point`, within the owner's limits. Dimmed and locked while Temp Control is Off. |
-| **Set Temp** (pool) | **Heat** (the low set point, `pool_set_point`) and, in Maintain on a heat pump with chill, **Chill** (the high one, `pool_chill_set_point`) on one bar. Follows Temp Control: see [its set points](#temp-control). |
+| **Set Temp** (pool) | **Heat** (the low set point, `pool_set_point`) and, in Maintain on a heat pump that is also a chiller, **Chill** (the high one, `pool_chill_set_point`) on one bar. Follows Temp Control: see [its set points](#temp-control). |
 | **Features** (the guest toggles) | Switch their device on or off. With a hot tub they're in two groups, **Pool** and **Hot Tub** (ones for both get their own). All of them stay visible; what can't be turned on now is greyed out, with the reason under the group's heading: the pool's while the hot tub is on, the hot tub's while it's off, and locked ones while the pool is covered (see [Pool cover lock](#pool-cover-lock)). Toggles marked as conflicting can't both be on: the other one says "Turn off … first". The server refuses all of these too. One that is already running can always be turned off. |
 | **Water Temp / Air Temp** | `spa_temp` or `pool_temp` (depending on the mode) / `air_temp`. |
 | **Weather** | An [Open-Meteo](https://open-meteo.com) forecast for the next 6 hours (temperature, chance of rain, cloud cover, humidity), cached for 10 minutes. |
@@ -247,8 +250,8 @@ nothing to tell apart, so its button just says **Heat**:
 
 - **Only a gas heater:** Heat is High Heat below, with the same question before heating the
   pool. It has one highest temperature ("Pool heat, highest").
-- **Only a heat pump:** Heat is Maintain below (and is called Maintain if the heat pump can
-  also chill). There's no question, and the 60°F rule applies. In hot tub mode there's no
+- **Only a heat pump:** Heat is Maintain below (and is called Maintain if the heat pump is
+  also a chiller). There's no question, and the 60°F rule applies. In hot tub mode there's no
   Temp Control: the panel runs the heat pump, and the page never switches it off.
 
 | Setting | What runs | When it can be picked |
@@ -297,7 +300,8 @@ Temp Control only, not Advanced, a OneTouch scene or the owner's Hot Tub steps.
   least 5° (or what the owner set) above Heat. Switching to Maintain lowers set points that High Heat
   left above those caps.
 - **High Heat (pool):** Heat only, up to "Pool heat, highest in High Heat". The panel still holds a Chill
-  set point, so raising Heat pushes the hidden Chill up to keep the spread.
+  set point, so raising Heat pushes the hidden Chill up to keep the spread. The same goes for a heat pump
+  the owner says isn't a chiller, if its panel holds a Chill set point anyway.
 - **High Heat (hot tub):** the spa set point, within the owner's limits.
 - **Off:** dimmed and locked on the page.
 
@@ -375,7 +379,7 @@ a few seconds.
 
 | Part | What it sets |
 |---|---|
-| **Your pool** | What the panel reports, whether there is a heater, whether to show the hot tub and whether it's called Hot Tub or Spa, which light guests control (if there are several), and **Go through setup again** |
+| **Your pool** | What the panel reports, whether there is a heater, whether the heat pump is also a chiller, whether to show the hot tub and whether it's called Hot Tub or Spa, which light guests control (if there are several), and **Go through setup again** |
 | **Main page** | Which parts guests see: weather card, 6-hour forecast chart, water/air temperature, Hot Tub switch, light switch, light color, Temp Control and set temperatures, guest toggles. These only hide things on the page; the server doesn't enforce them |
 | **Temperature limits** | Spa lowest/highest, pool heat lowest/highest ("highest in Maintain" and "highest in High Heat" with both heat sources), pool chill highest, and how far chill stays above heat. Checked as you type with the server's rules (whole numbers, 34-104, lowest ≤ highest, heat lowest + spread ≤ chill highest, High Heat highest ≥ pool heat highest). Only the ones your pool uses are shown. Also **Allow high heat in pool mode (Pool Heater in iAqualink)**, or **Let guests heat the pool** with a single heater: whether guests can use the gas heater for the pool (see [Temp Control](#temp-control)) |
 | **Hot Tub On / Off** | (With a hot tub.) The steps the Hot Tub switch runs when turned on and off, in order (up to 12): switch a pump, heater, heat pump, aux or variable-speed pump on/off; turn a OneTouch scene on/off; turn a light on, optionally with an effect; or cap the spa set point (it only ever lowers it, and never above the spa limit's highest). Add, remove and reorder steps |
@@ -610,7 +614,7 @@ its new state. A request the house rules don't allow gets a 409 with the reason 
 | `POST /api/temp_control` | `{"setting": "off"}`, `"maintain"` or `"high_heat"`; optional `"mode": "pool"` or `"spa"` | Temp Control. With `mode`, refused if the panel is in the other one; the page sends it with High Heat. The "are you sure" question is the page's: the API doesn't ask |
 | `POST /api/temp_control/stop_cold_maintain` | `{}` | turns the heat pump off if Maintain is on and the air is below 60°F, otherwise nothing. The answer adds `maintain_stopped`. Refused from other sites |
 | `POST /api/spa/setpoint` | `{"set_temp": 100}` | spa set point |
-| `POST /api/pool/setpoints` | `{"heat_set": 84, "chill_set": 90}` | pool set points (`chill_set` only, and always, with a chiller) |
+| `POST /api/pool/setpoints` | `{"heat_set": 84, "chill_set": 90}` | pool set points (`chill_set` only, and always, when `pool.chill_supported`) |
 | `POST /api/light`, `POST /api/light/color` | `{"on": true}`, `{"color": "White"}` | the light |
 | `POST /api/toggle` | `{"id": "spillover", "on": true}` | a guest toggle |
 | `GET /api/weather` | | the forecast |
@@ -622,7 +626,7 @@ its new state. A request the house rules don't allow gets a 409 with the reason 
 Fields in `/api/state` worth knowing:
 
 - `has`: what the pool has (`spa`, `heater`, `heat_pump`, `chill`, `cover`), and what the panel
-  itself says about the first two (`panel_spa`, `panel_heater`). `setup_done`: whether the owner
+  itself says (`panel_spa`, `panel_heater`, `panel_chill`). `setup_done`: whether the owner
   has been through setup.
 - `temp_control`: `setting`; `options` (what can be picked in this mode; empty when there's
   nothing to control); `labels` (what to call each); `set_temp` (whether a set point does

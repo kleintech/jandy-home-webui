@@ -1050,8 +1050,12 @@
     return {
       panelSpa: has.panel_spa !== false, panelHeater: has.panel_heater !== false,
       spa: has.panel_spa !== false && eq.spa !== false,
-      heater, heatPump: !!has.heat_pump, chill: !!has.chill, cover: !!has.cover,
+      heater, heatPump: !!has.heat_pump, cover: !!has.cover,
       twoHeaters: heater && !!has.heat_pump,
+      // `chiller` is the answer (until there is one, what the panel says); `chill` is
+      // whether guests get a Chill temperature, which also takes the panel's set point.
+      panelChill: !!has.panel_chill, chiller: eq.chiller == null ? !!has.panel_chill : eq.chiller,
+      chill: !!has.panel_chill && eq.chiller !== false,
       spaName: eq.spa_name === 'Spa' ? 'Spa' : 'Hot Tub',
     };
   }
@@ -1259,9 +1263,14 @@
     ];
   }
 
+  /** What answering the chiller question does on this panel. */
+  const chillerNote = (f) => (f.chiller && !f.panelChill
+    ? 'The panel isn\'t reporting a chill temperature, so guests won\'t see Chill until it does.'
+    : 'A chiller can also cool the pool. Yes lets guests set a Chill temperature; No hides it.');
+
   /** "Heat pump, chiller, pool cover": what the panel reports. */
   function foundText(f) {
-    const found = [f.panelSpa ? App.spaText('pool and hot tub', f.spaName) : 'pool only', f.heatPump && (f.chill ? 'heat pump that also chills' : 'heat pump'),
+    const found = [f.panelSpa ? App.spaText('pool and hot tub', f.spaName) : 'pool only', f.heatPump && (f.panelChill ? 'heat pump with a chill setting' : 'heat pump'),
       f.cover && 'pool cover'].filter(Boolean);
     return `Your panel reports: ${found.join(', ')}.`;
   }
@@ -1287,6 +1296,8 @@
       h('p', { class: 'note', text: foundText(f) }),
       ...(f.panelHeater ? switchRow({ fid: 'eq:heater', label: f.heatPump ? 'Has a heater besides the heat pump' : 'Has a heater', on: f.heater, ro,
         note: HEATER_NOTE, onchange: (v) => set('heater', v) }) : []),
+      ...(f.heatPump ? switchRow({ fid: 'eq:chiller', label: 'Heat pump is also a chiller', on: f.chiller, ro,
+        note: chillerNote(f).replace('Yes lets', 'On lets').replace('No hides', 'off hides'), onchange: (v) => set('chiller', v) }) : []),
       ...(f.panelSpa ? switchRow({ fid: 'eq:spa', label: T('Has a hot tub'), on: f.spa, ro,
         note: T('Off hides the hot tub from guests.'), onchange: (v) => set('spa', v) }) : []),
       f.spa ? h('label', { class: 'field' }, h('span', { class: 'field-label', text: 'Guests call it' }),
@@ -1823,7 +1834,7 @@
   // ---------- shared with setup.js ----------
   const ownerListeners = [];
   window.PoolOwner = {
-    h, select, req, clone, squash, isInt, slug, unit, facts, foundText, coordsNote, limitFields, limitErrors, keepHiddenLimits, renderOwnerBox, ownerLost,
+    h, select, req, clone, squash, isInt, slug, unit, facts, foundText, chillerNote, coordsNote, limitFields, limitErrors, keepHiddenLimits, renderOwnerBox, ownerLost,
     HEATER_NOTE, PANEL_MIN, PANEL_MAX, MAX_TOGGLES, ZIP_RE, ZIP_MSG, COUNTRY_RE, COUNTRY_MSG,
     unlocked: ownerIn,
     onOwner: (fn) => { ownerListeners.push(fn); },

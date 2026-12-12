@@ -80,6 +80,7 @@
       f.panelHeater ? choice('heater', f.heatPump ? 'Is there a heater besides the heat pump?' : 'Does it have a heater?',
         f.heatPump ? 'Usually a gas heater. The panel can\'t always tell whether one is there.'
           : 'Usually gas, switched by the panel. The panel can\'t always tell whether one is there.') : null,
+      f.heatPump ? choice('chiller', 'Is the heat pump also a chiller?', O.chillerNote(f)) : null,
       lights.length > 1 ? h('label', { class: 'field' }, h('span', { class: 'field-label', text: 'Which light can guests control?' }),
         O.select({ onchange: (e) => { eq.light = e.currentTarget.value; } },
           lights.map((l) => [l.key, l.label || l.key]), eq.light || lights[0].key)) : null,

@@ -198,7 +198,7 @@ def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate |
             # Until the panel has answered, any of it may be there: all rules count.
             seen = s.updated_at is not None
             cfg = config_store.check_document(
-                cfg, chill=s.detected.chill or not seen,
+                cfg, chill=(s.detected.chill or not seen) and cfg.equipment.chiller is not False,
                 two_heaters=(s.detected.heat_pump or not seen) and cfg.equipment.heater)
             s.check_config_devices(cfg)
         except config_store.ConfigInvalid as exc:

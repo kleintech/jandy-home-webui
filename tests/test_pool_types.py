@@ -525,3 +525,62 @@ def test_spa_name_is_used_in_messages_and_only_the_two_are_accepted(pool):
     d = c.get("/api/config").json()
     d["equipment"]["spa_name"] = "Jacuzzi"
     assert c.put("/api/config", json=d).status_code == 422
+
+
+# ---- is the heat pump also a chiller? ----------------------------------------------------
+
+def test_no_chiller_hides_chill_and_heat_alone_can_be_set(pool):
+    # Bug: the owner says the heat pump can't chill, but guests still get a Chill
+    # temperature, or every Heat change is refused with "chill_set is required".
+    c = pool("full")
+    assert c.get("/api/state").json()["pool"]["chill_supported"] is True  # unanswered: the panel's word
+    configure(c, equipment={"chiller": False})
+    s = c.get("/api/state").json()
+    assert s["pool"]["chill_supported"] is False and s["pool"]["chill_set"] is None
+    assert s["has"]["chill"] is False and s["has"]["panel_chill"] is True
+    assert c.post("/api/pool/setpoints", json={"heat_set": 80}).status_code == 200
+    assert c.backend.state.pool_heat_set == 80
+    r = c.post("/api/pool/setpoints", json={"heat_set": 80, "chill_set": 90})
+    assert r.status_code == 409 and r.json()["detail"] == "this pool has no chiller"
+
+
+def test_hidden_chill_set_point_stays_above_heat(pool):
+    # Bug: "No" by mistake on a real chiller: guests raise Heat past the Chill nobody
+    # sees any more, and the heat pump heats and chills against itself.
+    c = pool("full")
+    configure(c, equipment={"chiller": False}, limits={"pool_heat_max": 104, "pool_high_heat_max": 104})
+    assert c.backend.state.pool_chill_set == 90
+    assert c.post("/api/pool/setpoints", json={"heat_set": 84}).status_code == 200
+    assert c.backend.state.pool_chill_set == 90  # already far enough above: left alone
+    top = c.get("/api/state").json()["pool"]["heat_max"]
+    assert top == 99  # 104 less the spread, so there is room for it
+    assert c.post("/api/pool/setpoints", json={"heat_set": top + 1}).status_code == 409
+    assert c.post("/api/pool/setpoints", json={"heat_set": top}).status_code == 200
+    assert (c.backend.state.pool_heat_set, c.backend.state.pool_chill_set) == (99, 104)
+
+
+def test_maintain_without_a_chiller_goes_by_the_heat_limit_only(pool):
+    # Bug: switching to Maintain lowering Heat to fit under a Chill limit the owner
+    # can't see (92 - 5 = 87 here), though their highest Heat is 95.
+    c = pool("full")
+    configure(c, equipment={"chiller": False}, limits={"pool_heat_max": 95})
+    c.backend.state.pool_heat_set, c.backend.state.pool_chill_set = 99, 104
+    assert c.post("/api/temp_control", json={"setting": "high_heat"}).status_code == 200
+    assert c.post("/api/temp_control", json={"setting": "maintain"}).status_code == 200
+    assert (c.backend.state.pool_heat_set, c.backend.state.pool_chill_set) == (95, 104)
+
+
+def test_chiller_on_a_panel_without_a_chill_set_point_keeps_heat_working(pool):
+    # Bug: "Yes" on a panel with no chill set point showing a dead Chill slider, or
+    # refusing Heat because no chill temperature came with it.
+    c = pool("heat_pump", chiller=True)
+    assert c.get("/api/state").json()["pool"]["chill_supported"] is False
+    assert c.post("/api/pool/setpoints", json={"heat_set": 82}).status_code == 200
+
+
+def test_heat_pump_that_only_heats_is_just_heat(pool):
+    # Bug: "Maintain" still on the button of a heat-pump-only pool whose owner said it
+    # can't chill; or a chill limit they can't see blocking Save.
+    c = pool("full", heater=False, chiller=False)
+    assert tc(c)["labels"]["maintain"] == "Heat"
+    configure(c, limits={"pool_heat_min": 89, "pool_heat_max": 95})  # + spread 5 > chill 92

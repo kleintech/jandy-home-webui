@@ -139,6 +139,9 @@ class EquipmentDoc(_M):
     spa: StrictBool = True
     # A heater (usually gas) on the panel's Pool Heater / Spa Heater output.
     heater: StrictBool = True
+    # The heat pump can also cool the pool. None: nobody has said, go by whether the panel
+    # reports a chill set point. Yes does nothing until the panel reports one.
+    chiller: StrictBool | None = None
     # The light guests control; None = the first one the panel reports.
     light: str | None = Field(default=None, pattern=KEY_RE)
     setup_done: StrictBool = True
