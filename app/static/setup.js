@@ -39,6 +39,8 @@
   const connected = () => { const s = App.state(); return !!s && s.connected !== false; };
 
   // ---------- pieces ----------
+  /** Texts say "hot tub"; the owner may have picked "Spa". */
+  const T = (text) => App.spaText(text, draft ? facts().spaName : undefined);
   const note = (text) => h('p', { class: 'note', text });
   const heading = (text) => h('h3', { class: 'set-sec-title', text });
 
@@ -65,15 +67,16 @@
     const eq = draft.equipment;
     const lights = (panel.lights || []);
     const redraw = (k, v) => { eq[k] = v; render('eq-' + k); };
-    const choice = (k, question, hint) => h('fieldset', { class: 'chk-set setup-q' },
+    const choice = (k, question, hint, options = [[true, 'Yes'], [false, 'No']], now = f[k]) => h('fieldset', { class: 'chk-set setup-q' },
       h('legend', { class: 'setup-q-title', text: question }), note(hint),
-      h('div', { class: 'segmented setup-yn' }, [[true, 'Yes'], [false, 'No']].map(([v, label]) => h('button', {
-        type: 'button', class: 'seg', 'data-kind': 'pool', 'data-fid': f[k] === v ? 'eq-' + k : null,
-        'aria-pressed': String(f[k] === v), onclick: () => redraw(k, v),
+      h('div', { class: 'segmented setup-yn' }, options.map(([v, label]) => h('button', {
+        type: 'button', class: 'seg', 'data-kind': 'pool', 'data-fid': now === v ? 'eq-' + k : null,
+        'aria-pressed': String(now === v), onclick: () => redraw(k, v),
       }, h('span', { class: 'seg-main', text: label })))));
     return [
       note(O.foundText(f)),
-      f.panelSpa ? choice('spa', 'Does it have a hot tub?', 'No hides everything about the hot tub.') : null,
+      f.panelSpa ? choice('spa', T('Does it have a hot tub?'), T('No hides everything about the hot tub.')) : null,
+      f.spa ? choice('spa_name', 'What do guests call it?', 'The name on the page.', [['Hot Tub', 'Hot Tub'], ['Spa', 'Spa']], f.spaName) : null,
       f.panelHeater ? choice('heater', f.heatPump ? 'Is there a heater besides the heat pump?' : 'Does it have a heater?',
         f.heatPump ? 'Usually a gas heater. The panel can\'t always tell whether one is there.'
           : 'Usually gas, switched by the panel. The panel can\'t always tell whether one is there.') : null,
@@ -92,14 +95,14 @@
       box.classList.add('setup-pick');
       return h('li', { class: 'tg-card' }, box,
         p.missing ? [note('This is no longer on the panel. Untick it to remove it.'), errSlot('gone-' + p.key)] : null,
-        !f.spa && !t.modes.includes('pool') ? note('Only shown in hot tub mode, so guests won\'t see it.') : null,
+        !f.spa && !t.modes.includes('pool') ? note(T('Only for the hot tub, so guests won\'t see it.')) : null,
         p.kind === 'scene' ? note('A OneTouch scene: guests could run everything it switches.') : null,
         p.use ? [
           h('label', { class: 'field' }, h('span', { class: 'field-label', text: 'Name guests see' }),
             h('input', { type: 'text', maxlength: '30', autocomplete: 'off', value: t.label,
               oninput: (e) => { t.label = e.currentTarget.value; } }), errSlot('name-' + p.key)),
-          p.missing ? null : showModes(t) ? h('div', { class: 'chk-group chk-inline', role: 'group', 'aria-label': `${name()}: shown in` },
-            [['pool', 'In pool mode'], ['spa', 'In hot tub mode']].map(([m, label]) => check(label, t.modes.includes(m), (on) => {
+          p.missing ? null : showModes(t) ? h('div', { class: 'chk-group chk-inline', role: 'group', 'aria-label': `${name()}: for the` },
+            [['pool', 'For the pool'], ['spa', T('For the hot tub')]].map(([m, label]) => check(label, t.modes.includes(m), (on) => {
               t.modes = ['pool', 'spa'].filter((x) => (x === m ? on : t.modes.includes(x)));
             }))) : null,
           showModes(t) ? errSlot('modes-' + p.key) : null,
@@ -110,6 +113,7 @@
     const rest = picks.filter((p) => p.unnamed && !p.use);
     return [
       note('Pick what guests may switch, such as bubbles or a waterfall. The light and the temperatures have their own controls.'
+        + (f.spa ? T(' What is for the hot tub only works while it is on; what is for the pool, while it is off.') : '')
         + (f.cover ? ' "Lock when covered" keeps one off unless the pool cover is fully open.' : '')),
       named.length ? h('ul', { class: 'tg-list' }, named.map(row))
         : h('p', { class: 'note empty', text: 'The panel has no named circuits to offer.' }),
@@ -153,7 +157,7 @@
       f.heater ? check(f.twoHeaters ? 'Let guests use High Heat for the pool' : 'Let guests heat the pool with the heater',
         draft.temp_control.pool_high_heat !== false, (on) => { draft.temp_control.pool_high_heat = on; }) : null,
       f.heater ? note('Heating a pool this way can be costly, so guests are asked to confirm.'
-        + (f.spa ? ' The hot tub can be heated either way.' : '')) : null,
+        + (f.spa ? T(' The hot tub can be heated either way.') : '')) : null,
     ];
   }
 

@@ -55,14 +55,12 @@
 
     <section id="weather" class="card" aria-label="Weather" hidden></section>
 
-    <!-- Mode: pool or hot tub. The chosen segment is a raised tile on a sunken
-         track; only the hot tub uses the warm colour. -->
-    <section id="mode-card" class="card" aria-labelledby="mode-h">
-      <h2 id="mode-h" class="subhead sec-head">Mode</h2>
-      <div class="segmented" id="mode-switch" role="group" aria-labelledby="mode-h">
-        <button id="mode-pool" class="seg" type="button" aria-pressed="true" data-target="pool" data-kind="pool"><span class="seg-main"><svg class="seg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 8c2 0 2-2 5-2s3 2 5 2 2-2 5-2 3 2 5 2M2 13c2 0 2-2 5-2s3 2 5 2 2-2 5-2 3 2 5 2M2 18c2 0 2-2 5-2s3 2 5 2 2-2 5-2 3 2 5 2"/></svg>Pool</span></button>
-        <button id="mode-spa" class="seg" type="button" aria-pressed="false" data-target="spa" data-kind="warm"><span class="seg-main"><svg class="seg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12h18v3a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5v-3zM6 20l-1 2M18 20l1 2M8 8c0-1 1-1 1-2s-1-1-1-2M12 8c0-1 1-1 1-2s-1-1-1-2M16 8c0-1 1-1 1-2s-1-1-1-2"/></svg>Hot Tub</span></button>
-      </div>
+    <!-- The hot tub, on or off ("Spa" if the owner calls it that: app.js). -->
+    <section id="mode-card" class="card" aria-label="Hot Tub">
+      <button id="t-spa" class="toggle mode-toggle" type="button" aria-pressed="false">
+        <span class="toggle-label mode-label"><svg class="seg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12h18v3a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5v-3zM6 20l-1 2M18 20l1 2M8 8c0-1 1-1 1-2s-1-1-1-2M12 8c0-1 1-1 1-2s-1-1-1-2M16 8c0-1 1-1 1-2s-1-1-1-2"/></svg><span id="spa-name">Hot Tub</span></span>
+        <span class="switch" aria-hidden="true"></span>
+      </button>
       <p id="busy" class="status" role="status" hidden><span class="spinner" aria-hidden="true"></span><span id="busy-text"></span></p>
     </section>
 
@@ -86,7 +84,10 @@
           <span class="switch" aria-hidden="true"></span>
         </button>
         <button id="light-color" class="color-btn" type="button" aria-haspopup="dialog" aria-controls="color-sheet" aria-label="Light color: White, change">
-          <span class="toggle-label" aria-hidden="true">Light Color</span>
+          <span class="color-text" aria-hidden="true">
+            <span class="toggle-label">Light Color</span>
+            <span class="tap-hint">Tap to change</span>
+          </span>
           <span class="chip-swatch color-circle" id="light-swatch" aria-hidden="true"></span>
         </button>
       </div>
@@ -146,11 +147,14 @@
       </div>
 
       </div>
+    </section>
 
-      <!-- Guest toggles, drawn by app.js from state.toggles (which ones, their
-           labels, modes and conflicts come from Settings → Guest toggles). -->
+    <!-- Guest toggles, drawn by app.js from state.toggles: a subsection for the pool and
+         one for the hot tub. All stay visible; what can't be used now is greyed out, and
+         the line under its subsection's heading says why. -->
+    <section id="features-card" class="card" aria-labelledby="features-h" hidden>
+      <h2 id="features-h" class="subhead sec-head">Features</h2>
       <div id="toggles" class="toggles"></div>
-      <p class="hint cover-hint" id="cover-hint" hidden>Disabled while cover is closed.</p>
     </section>
 
   </main>
@@ -283,7 +287,7 @@
           <div class="qr-gen">
             <label class="field">
               <span class="field-label">Sign title</span>
-              <input id="qr-title" type="text" value="Pool &amp; Spa" autocomplete="off">
+              <input id="qr-title" type="text" placeholder="The page's title" autocomplete="off">
             </label>
             <button id="qr-print" class="btn-primary" type="button">Print sign</button>
           </div>

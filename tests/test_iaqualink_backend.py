@@ -163,6 +163,7 @@ def test_back_to_pool_mode(client, cloud):
 
 def test_bubbles_is_aux_2(client, cloud):
     # Bug: bubbles driving some other relay.
+    cloud._home("spa_pump")["spa_pump"] = "1"  # the blower only works with the hot tub on
     r = client.post("/api/toggle", json={"id": "bubbles", "on": True})
     assert commands(cloud) == ["set_aux_2"]
     assert {t["id"]: t["on"] for t in r.json()["toggles"]}["bubbles"] is True
@@ -356,6 +357,7 @@ def test_double_tap_with_lagging_cloud_does_not_undo_itself():
     # "on" request toggled it back off.
     async def go():
         c = FakeCloud()
+        c._home("spa_pump")["spa_pump"] = "1"  # the blower only works with the hot tub on
         s = await svc_for(c)
         stale = copy.deepcopy(c.devs)
         orig = c.send_request
@@ -408,6 +410,7 @@ def test_bad_password_backs_off_instead_of_logging_in_every_poll():
 def test_library_error_text_never_reaches_guests(client, cloud):
     # Bug: library exception text (URLs, session IDs, serials) echoed in the 502
     # body to anyone who taps a button.
+    cloud._home("spa_pump")["spa_pump"] = "1"  # the blower only works with the hot tub on
     orig = cloud.send_request
 
     async def leaky(url, method="get", **kw):

@@ -107,10 +107,10 @@ def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate |
         except UnknownToggle as exc:
             raise HTTPException(404, str(exc)) from exc
         except RuleError as exc:
-            raise HTTPException(409, str(exc)) from exc
+            raise HTTPException(409, svc().spa_text(str(exc))) from exc
         except SequenceError as exc:
             # Already generic (which step stopped); the cause is in the log.
-            raise HTTPException(502, str(exc)) from exc
+            raise HTTPException(502, svc().spa_text(str(exc))) from exc
         except BackendError as exc:
             log.warning("controller error: %s", exc)
             raise HTTPException(502, f"Couldn't reach the pool: {exc}") from exc

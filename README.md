@@ -13,7 +13,7 @@ the pool without the iAqualink app or your account.
 It shows what your pool has and leaves out the rest. Guests can:
 
 - turn the **light** on and pick a color
-- switch between **Pool** and **Hot Tub** mode, on a pool with a hot tub
+- turn the **hot tub** on and off, on a pool with one (or the **spa**: you pick the word)
 - turn the **heat** on and off and set **temperatures**, on a pool with a heater or heat pump
 - use the **switches** you picked for them, such as bubbles, a waterfall or a spillover
 
@@ -127,7 +127,7 @@ whether a heater is really connected, so setup asks.
 | Pool only, no heat | Temperatures, light, your switches | "Does it have a heater?" **No** | `pool_only` |
 | Pool only, one heater (gas) | Adds Temp Control **Off / Heat** | Heater **Yes** | `pool_only` |
 | Pool only, heat pump | **Off / Heat**, or **Off / Maintain** if it can also chill | "Is there a heater besides the heat pump?" **No** | `heat_pump` |
-| Pool and spa, one heater | Adds **Mode** (Pool / Hot Tub); **Off / Heat** in both | Heater **Yes**; pick your spillover and blower as switches | `combo` |
+| Pool and spa, one heater | Adds a **Hot Tub** switch; **Off / Heat** in both | Heater **Yes**; pick your spillover and blower as switches | `combo` |
 | Pool and spa, heat pump and gas heater | **Off / Maintain / High Heat** for the pool, **Off / High Heat** for the hot tub | Heater **Yes** | `full` |
 | Pool and spa, heat pump only | **Off / Heat** (or Maintain) for the pool; in hot tub mode just the set temperature | Heater **No** | `full`, answering **No** |
 
@@ -197,13 +197,13 @@ was 82°), and switches are only offered for circuits with a recognizable name.
 
 | Control | On the Jandy |
 |---|---|
-| **Mode: Pool / Hot Tub** | Pools with a hot tub only. Hot Tub runs the Hot Tub On steps, Pool runs the Hot Tub Off steps (see [Hot Tub On and Off](#hot-tub-on-and-off)). The raised segment shows the panel's spa mode. |
+| **Hot Tub** switch | Pools with a hot tub only; called **Spa** if the owner picks that. On runs the Hot Tub On steps, off the Hot Tub Off steps (see [Hot Tub On and Off](#hot-tub-on-and-off)). It shows the panel's spa mode. |
 | **Temp Control** | Which heat source runs. With both kinds: **Off**, **Maintain** (heat pump/chiller, pool only) or **High Heat** (gas heater). With one: **Off** or **Heat**. Absent when nothing heats the pool. See [Temp Control](#temp-control). |
 | **Light** | Turning it on always starts on white. Off is off. Relay color lights (Jandy, Pentair, Hayward) pick colors by switching power, so for those a note says the light may cycle on and off. |
 | **Light color** | The light's own color list (Jandy WaterColors, Pentair, Hayward, …). The panel's white ("Alpine White", "Cloud White") is shown as **White**. |
 | **Set Temp** (hot tub) | `spa_set_point`, within the owner's limits. Dimmed and locked while Temp Control is Off. |
 | **Set Temp** (pool) | **Heat** (the low set point, `pool_set_point`) and, in Maintain on a heat pump with chill, **Chill** (the high one, `pool_chill_set_point`) on one bar. Follows Temp Control: see [its set points](#temp-control). |
-| **Guest toggles** | Switch their device on or off. Each shows in Pool mode, Hot Tub mode or both. Toggles marked as conflicting can't both be on: the other one is greyed out with "Turn off … first", and the server refuses it too. Suggested Spillover and water feature toggles conflict, and are locked while the pool is covered (see [Pool cover lock](#pool-cover-lock)). |
+| **Features** (the guest toggles) | Switch their device on or off. With a hot tub they're in two groups, **Pool** and **Hot Tub** (ones for both get their own). All of them stay visible; what can't be turned on now is greyed out, with the reason under the group's heading: the pool's while the hot tub is on, the hot tub's while it's off, and locked ones while the pool is covered (see [Pool cover lock](#pool-cover-lock)). Toggles marked as conflicting can't both be on: the other one says "Turn off … first". The server refuses all of these too. One that is already running can always be turned off. |
 | **Water Temp / Air Temp** | `spa_temp` or `pool_temp` (depending on the mode) / `air_temp`. |
 | **Weather** | An [Open-Meteo](https://open-meteo.com) forecast for the next 6 hours (temperature, chance of rain, cloud cover, humidity), cached for 10 minutes. |
 
@@ -212,7 +212,7 @@ when it can, red when it can't.
 
 ### Hot Tub On and Off
 
-The **Mode** switch runs a list of steps that the owner can change in
+The **Hot Tub** switch runs a list of steps that the owner can change in
 [Settings](#settings). The defaults are:
 
 - **Hot Tub On:** filter pump on, spa mode on, lower the spa set point to the owner's highest
@@ -227,8 +227,7 @@ actually did. A failing step stops the run and the page says which ("Hot Tub On 
 step 2 of 4 …").
 
 A custom Hot Tub On should include a `spa_pump` on step (or a scene that turns spa mode on):
-the Mode switch shows the panel's spa mode, so without it Hot Tub won't be selected
-afterwards.
+the switch shows the panel's spa mode, so without it the switch goes back to off.
 
 **Hot Tub Off puts the pool's heating back.** Hot Tub On remembers whether the pool heater
 and heat pump were on, and Hot Tub Off sets them back that way after its steps, with these
@@ -376,11 +375,11 @@ a few seconds.
 
 | Part | What it sets |
 |---|---|
-| **Your pool** | What the panel reports, whether there is a heater, whether to show the hot tub, which light guests control (if there are several), and **Go through setup again** |
-| **Main page** | Which parts guests see: weather card, 6-hour forecast chart, water/air temperature, Mode switch (Pool / Hot Tub), light switch, light color, Temp Control and set temperatures, guest toggles. These only hide things on the page; the server doesn't enforce them |
+| **Your pool** | What the panel reports, whether there is a heater, whether to show the hot tub and whether it's called Hot Tub or Spa, which light guests control (if there are several), and **Go through setup again** |
+| **Main page** | Which parts guests see: weather card, 6-hour forecast chart, water/air temperature, Hot Tub switch, light switch, light color, Temp Control and set temperatures, guest toggles. These only hide things on the page; the server doesn't enforce them |
 | **Temperature limits** | Spa lowest/highest, pool heat lowest/highest ("highest in Maintain" and "highest in High Heat" with both heat sources), pool chill highest, and how far chill stays above heat. Checked as you type with the server's rules (whole numbers, 34-104, lowest ≤ highest, heat lowest + spread ≤ chill highest, High Heat highest ≥ pool heat highest). Only the ones your pool uses are shown. Also **Allow high heat in pool mode (Pool Heater in iAqualink)**, or **Let guests heat the pool** with a single heater: whether guests can use the gas heater for the pool (see [Temp Control](#temp-control)) |
-| **Hot Tub On / Off** | (With a hot tub.) The steps each side of the Mode switch runs, in order (up to 12): switch a pump, heater, heat pump, aux or variable-speed pump on/off; turn a OneTouch scene on/off; turn a light on, optionally with an effect; or cap the spa set point (it only ever lowers it, and never above the spa limit's highest). Add, remove and reorder steps |
-| **Guest toggles** | Up to 20 switches for guests: a label, a device (aux circuits, lights and OneTouch scenes), Pool and/or Spa (Hot Tub) mode, [Lock when covered](#pool-cover-lock), and which other toggles it can't be on with (always both ways). Pumps and heaters can never be guest toggles (refused on Save, and at the switch). A OneTouch scene can, but Save warns you: a scene can switch pumps and heaters, and guests will be able to run it |
+| **Hot Tub On / Off** | (With a hot tub.) The steps the Hot Tub switch runs when turned on and off, in order (up to 12): switch a pump, heater, heat pump, aux or variable-speed pump on/off; turn a OneTouch scene on/off; turn a light on, optionally with an effect; or cap the spa set point (it only ever lowers it, and never above the spa limit's highest). Add, remove and reorder steps |
+| **Guest toggles** | Up to 20 switches for guests: a label, a device (aux circuits, lights and OneTouch scenes), whether it's for the pool, the hot tub or both, [Lock when covered](#pool-cover-lock), and which other toggles it can't be on with (always both ways). Pumps and heaters can never be guest toggles (refused on Save, and at the switch). A OneTouch scene can, but Save warns you: a scene can switch pumps and heaters, and guests will be able to run it |
 | **Weather** | The zip or postal code, the country (two letters), and the name on the weather card. Only the name is shown to guests: without one, they see the town. Until you unlock, Settings shows the weather location blank, and the server never sends it to a locked browser |
 
 Device pickers list what the panel reports (key and label). If someone saves Settings

@@ -238,7 +238,6 @@ body.offline main { opacity: .6; }
 .seg:disabled { cursor: default; }
 .seg:disabled:not([aria-pressed="true"]) { color: var(--seg-disabled); }
 .seg.pending { opacity: .7; }
-#mode-switch .seg { min-height: 60px; font-size: 19px; }
 #tc-switch .seg { font-size: 16px; }
 @media (max-width: 359px) { #tc-switch .seg { font-size: 14px; padding: 0 2px; } }
 
@@ -788,4 +787,13 @@ input[type="range"]:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 5px colo
 /* ---------- Main page sections the owner turned off (Settings → Main page) ---------- */
 body.cfg-no-weather #weather,
 body.cfg-no-wx-chart #weather .wx-more { display: none !important; }
-.toggles:empty { display: none; }
+
+/* ---------- Hot tub switch and Features ---------- */
+.mode-toggle { border-top: 0; }
+.mode-label { display: inline-flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 700; }
+.mode-toggle[aria-pressed="true"] .seg-icon { color: var(--accent); }
+.feat + .feat { margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
+.feat-h { margin: 0 2px 2px; font-size: 16px; font-weight: 700; color: var(--text); }
+.feat-msg { margin: 2px 2px 4px; }
+.color-text { display: flex; flex-direction: column; min-width: 0; }
+.tap-hint { margin-top: 2px; font-size: 13px; line-height: 1.2; color: var(--muted); }

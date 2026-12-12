@@ -142,6 +142,8 @@ class EquipmentDoc(_M):
     # The light guests control; None = the first one the panel reports.
     light: str | None = Field(default=None, pattern=KEY_RE)
     setup_done: StrictBool = True
+    # What guests and Settings call the hot tub.
+    spa_name: Literal["Hot Tub", "Spa"] = "Hot Tub"
 
 
 class TempControlDoc(_M):

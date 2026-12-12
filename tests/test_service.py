@@ -64,6 +64,7 @@ class TestSpaMode:
     def test_bubbles_maps_to_its_own_switch(self, client, backend):
         # Bug: bubbles wired to the wrong switch (checked again at device level in
         # the iaqualink backend tests).
+        backend.state.spa_mode = True
         client.post("/api/toggle", json={"id": "bubbles", "on": True})
         assert [c for c in backend.calls if c[0] == "adv_set_switch"] == [("adv_set_switch", "aux_2", True)]
 

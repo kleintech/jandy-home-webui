@@ -327,6 +327,12 @@ class PoolService:
     def has_heater(self) -> bool:
         return self.detected.heater and self.app_config().equipment.heater
 
+    def spa_text(self, text: str) -> str:
+        """A message for the page, with the owner's word for the hot tub."""
+        if self.app_config().equipment.spa_name == "Hot Tub":
+            return text
+        return text.replace("Hot Tub", "Spa").replace("hot tub", "spa")
+
     def _heater_here(self, spa: bool) -> bool:
         """There is a heater for this mode: a panel can have an output for only one."""
         return self.has_heater() and ("spa_heater" if spa else "pool_heater") in self._switch_keys()
@@ -763,6 +769,7 @@ class PoolService:
                 "panel_heater": self.detected.heater,
             },
             "setup_done": cfg.equipment.setup_done,
+            "spa_name": cfg.equipment.spa_name,
             "toggles": self.toggles_state(cfg),
             # The page refetches /api/config when this changes.
             "config_version": cfg.version,
@@ -1095,7 +1102,7 @@ class PoolService:
             if not self.has_spa() and not self.snap.spa_mode:  # running: it can be turned down
                 raise RuleError("this pool has no hot tub")
             if not lim.spa_min <= temp <= lim.spa_max:
-                raise RuleError(f"spa temperature must be between {lim.spa_min} and {lim.spa_max}")
+                raise RuleError(f"hot tub temperature must be between {lim.spa_min} and {lim.spa_max}")
             await self.backend.set_spa_setpoint(temp)
             self._note_setpoints(spa_set=temp)
 
@@ -1150,6 +1157,9 @@ class PoolService:
                 log.warning("guest toggle %r drives %s (%s); refused", tid, t.key, kind)
                 raise RuleError(f"{t.label} runs a pump or heater; guests can't switch it")
             if on:
+                # The page greys these out; one that is still running can be turned off.
+                if ("spa" if self.snap.spa_mode else "pool") not in t.modes:
+                    raise RuleError(f"{t.label} is disabled while the hot tub is {'on' if self.snap.spa_mode else 'off'}")
                 cover = self._cover_blocks(t)
                 if cover:
                     raise RuleError(f"{t.label} is disabled: the panel isn't reporting the cover" if cover == "unknown"

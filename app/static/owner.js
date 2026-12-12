@@ -1041,6 +1041,8 @@
   const squash = (v) => String(v || '').split(/\s+/).filter(Boolean).join(' ');
 
   /** What the pool has with these `equipment` settings, and what the panel says. */
+  const T = (text) => App.spaText(text, ((draft || cfg || {}).equipment || {}).spa_name);
+
   function facts(equipment) {
     const has = (App.state() && App.state().has) || {};
     const eq = equipment || {};
@@ -1050,6 +1052,7 @@
       spa: has.panel_spa !== false && eq.spa !== false,
       heater, heatPump: !!has.heat_pump, chill: !!has.chill, cover: !!has.cover,
       twoHeaters: heater && !!has.heat_pump,
+      spaName: eq.spa_name === 'Spa' ? 'Spa' : 'Hot Tub',
     };
   }
 
@@ -1057,7 +1060,7 @@
   function limitFields(f) {
     const heat = f.heater || f.heatPump;
     return [
-      f.spa && ['spa_min', 'Spa set point, lowest'], f.spa && ['spa_max', 'Spa set point, highest'],
+      f.spa && ['spa_min', App.spaText('Hot tub set point, lowest', f.spaName)], f.spa && ['spa_max', App.spaText('Hot tub set point, highest', f.spaName)],
       heat && ['pool_heat_min', 'Pool heat, lowest'],
       heat && ['pool_heat_max', f.twoHeaters ? 'Pool heat, highest in Maintain' : 'Pool heat, highest'],
       f.twoHeaters && ['pool_high_heat_max', 'Pool heat, highest in High Heat'],
@@ -1076,7 +1079,7 @@
     }
     const shown = new Set(limitFields(f).map(([k]) => k));
     const ok = (k) => shown.has(k) && !e['limits.' + k];
-    if (ok('spa_min') && ok('spa_max') && L.spa_min > L.spa_max) e['limits.spa_max'] = `At least the lowest spa set point (${L.spa_min}).`;
+    if (ok('spa_min') && ok('spa_max') && L.spa_min > L.spa_max) e['limits.spa_max'] = App.spaText(`At least the lowest hot tub set point (${L.spa_min}).`, f.spaName);
     if (ok('pool_heat_min') && ok('pool_heat_max') && L.pool_heat_min > L.pool_heat_max) {
       e['limits.pool_heat_max'] = `At least the lowest pool heat (${L.pool_heat_min}).`;
     }
@@ -1123,7 +1126,7 @@
       else if (!/^[a-z0-9_]{1,30}$/.test(t.id || '') || ids.has(t.id)) e[p + '.label'] = 'Use a different label (its id clashes with another toggle).';
       ids.add(t.id);
       if (!t.key) e[p + '.key'] = 'Choose a device.';
-      if (!Array.isArray(t.modes) || !t.modes.length) e[p + '.modes'] = 'Pick Pool, Spa or both.';
+      if (!Array.isArray(t.modes) || !t.modes.length) e[p + '.modes'] = T('Pick Pool, Hot Tub or both.');
     });
     const w = draft.weather;
     const zip = String(w.zip || '').trim();
@@ -1171,8 +1174,8 @@
     if (steps.some((s) => s.action === 'switch' && s.key === 'spa_pump' && (s.on !== false) === on)) return '';
     const spa = devLabel('spa_pump') || 'Spa mode';
     return on
-      ? `The Mode switch shows spa mode from the panel; without '${spa} on' it will stay on Pool.`
-      : `The Mode switch shows spa mode from the panel; without '${spa} off' it will stay on Hot Tub.`;
+      ? T('The Hot Tub switch shows spa mode from the panel; without') + ` '${spa} on' it will go back to off.`
+      : T('The Hot Tub switch shows spa mode from the panel; without') + ` '${spa} off' it will go back to on.`;
   }
 
   function errSlot(path) {
@@ -1258,7 +1261,7 @@
 
   /** "Heat pump, chiller, pool cover": what the panel reports. */
   function foundText(f) {
-    const found = [f.panelSpa ? 'pool and hot tub' : 'pool only', f.heatPump && (f.chill ? 'heat pump that also chills' : 'heat pump'),
+    const found = [f.panelSpa ? App.spaText('pool and hot tub', f.spaName) : 'pool only', f.heatPump && (f.chill ? 'heat pump that also chills' : 'heat pump'),
       f.cover && 'pool cover'].filter(Boolean);
     return `Your panel reports: ${found.join(', ')}.`;
   }
@@ -1284,8 +1287,11 @@
       h('p', { class: 'note', text: foundText(f) }),
       ...(f.panelHeater ? switchRow({ fid: 'eq:heater', label: f.heatPump ? 'Has a heater besides the heat pump' : 'Has a heater', on: f.heater, ro,
         note: HEATER_NOTE, onchange: (v) => set('heater', v) }) : []),
-      ...(f.panelSpa ? switchRow({ fid: 'eq:spa', label: 'Has a hot tub', on: f.spa, ro,
-        note: 'Off hides the hot tub from guests.', onchange: (v) => set('spa', v) }) : []),
+      ...(f.panelSpa ? switchRow({ fid: 'eq:spa', label: T('Has a hot tub'), on: f.spa, ro,
+        note: T('Off hides the hot tub from guests.'), onchange: (v) => set('spa', v) }) : []),
+      f.spa ? h('label', { class: 'field' }, h('span', { class: 'field-label', text: 'Guests call it' }),
+        select({ 'data-fid': 'eq:spa_name', disabled: ro, onchange: (e) => set('spa_name', e.currentTarget.value) },
+          [['Hot Tub', 'Hot Tub'], ['Spa', 'Spa']], f.spaName)) : null,
       lightPicker(eq, ro, changed),
       errSlot('equipment'),
       ro || !window.PoolSetup ? null : h('button', { type: 'button', class: 'btn-secondary add-btn', 'data-fid': 'eq:setup',
@@ -1299,8 +1305,8 @@
   function mainForm(ro) {
     const LABELS = {
       weather: 'Weather card', weather_chart: '6-hour forecast chart',
-      temps: 'Water and air temperature', mode_switch: 'Mode switch (Pool / Hot Tub)', light: 'Light switch',
-      light_color: 'Light color', setpoints: 'Temp Control and set temperatures', toggles: 'Guest toggles',
+      temps: 'Water and air temperature', mode_switch: T('Hot Tub switch'), light: 'Light switch',
+      light_color: 'Light color', setpoints: 'Temp Control and set temperatures', toggles: 'Features (guest toggles)',
     };
     const mp = doc.main_page;
     return [
@@ -1349,12 +1355,12 @@
           } },
           h('span', { class: 'toggle-label', text: f.twoHeaters ? 'Allow high heat in pool mode (Pool Heater in iAqualink)' : 'Let guests heat the pool (Pool Heater in iAqualink)' }),
           h('span', { class: 'switch', 'aria-hidden': 'true' })),
-        h('p', { id: 'pool-hh-note', class: 'note', text: `Off: guests can't use ${high} for the pool. ${f.spa ? 'The hot tub isn\'t affected, and a' : 'A'} pool heater that is already on stays on until someone turns it off.` }),
+        h('p', { id: 'pool-hh-note', class: 'note', text: `Off: guests can't use ${high} for the pool. ${f.spa ? T('The hot tub isn\'t affected, and a') : 'A'} pool heater that is already on stays on until someone turns it off.` }),
       ] : null,
     ];
   }
 
-  const STEP_TYPES = [['switch', 'Switch'], ['scene', 'OneTouch scene'], ['light', 'Light'], ['spa_setpoint_max', 'Spa set point cap']];
+  const STEP_TYPES = [['switch', 'Switch'], ['scene', 'OneTouch scene'], ['light', 'Light'], ['spa_setpoint_max', 'Hot tub set point cap']];
 
   function retype(step, action) {
     if (action === 'spa_setpoint_max') {
@@ -1385,16 +1391,16 @@
     const s = steps[i];
     const fid = (x) => `${listName}.${i}.${x}`;
     const n = i + 1;
-    const nm = `${listName === 'hot_tub_on' ? 'Hot Tub On' : 'Hot Tub Off'} step ${n}`;
+    const nm = T(`${listName === 'hot_tub_on' ? 'Hot Tub On' : 'Hot Tub Off'} step ${n}`);
     const typeSel = select({ 'data-fid': fid('action'), disabled: ro, 'aria-label': `${nm} type`,
       onchange: (e) => { steps[i] = retype(s, e.currentTarget.value); changed(); renderForms(fid('action')); } },
-    STEP_TYPES.some(([v]) => v === s.action) ? STEP_TYPES : [[s.action, String(s.action)], ...STEP_TYPES], s.action);
+    [...(STEP_TYPES.some(([v]) => v === s.action) ? [] : [[s.action, String(s.action)]]), ...STEP_TYPES.map(([v, l]) => [v, T(l)])], s.action);
     let detail;
     if (s.action === 'spa_setpoint_max') {
       detail = h('div', { class: 'step-detail' },
-        h('span', { class: 'step-text', text: 'Lower the spa set point to at most (only ever lowers it; the spa limit\'s highest still applies)' }),
+        h('span', { class: 'step-text', text: T('Lower the hot tub set point to at most (only ever lowers it; its highest limit still applies)') }),
         h('div', { class: 'num-unit' },
-          numInput(fid('value'), s.value, ro, (v) => { s.value = v; }, { min: String(PANEL_MIN), max: String(PANEL_MAX), 'aria-label': `${nm} spa set point cap` }),
+          numInput(fid('value'), s.value, ro, (v) => { s.value = v; }, { min: String(PANEL_MIN), max: String(PANEL_MAX), 'aria-label': `${nm} set point cap` }),
           h('span', { class: 'unit-suffix', text: '°' })));
     } else {
       const kind = s.action === 'light' ? 'light' : s.action === 'scene' ? 'scene' : 'switch';
@@ -1443,8 +1449,8 @@
         warnSlot(listName));
     };
     return [
-      block('hot_tub_on', 'Hot Tub On', 'Run in this order when a guest taps Hot Tub On. A switch already in the right state is left alone.'),
-      block('hot_tub_off', 'Hot Tub Off', 'Run in this order when a guest taps Hot Tub Off.'),
+      block('hot_tub_on', T('Hot Tub On'), T('Run in this order when a guest turns the hot tub on. A switch already in the right state is left alone.')),
+      block('hot_tub_off', T('Hot Tub Off'), T('Run in this order when a guest turns the hot tub off.')),
     ];
   }
 
@@ -1519,9 +1525,9 @@
             'data-name-fmt': '%s: lock when covered', 'aria-label': `${nm()}: lock when covered`,
             onchange: (e) => { t.lock_when_covered = e.currentTarget.checked; changed(); } }),
           h('span', { text: 'Lock when covered' })) : null,
-        f.spa || !(t.modes || []).includes('pool') ? h('fieldset', { class: 'chk-set', 'data-name-fmt': '%s: shown in', 'aria-label': `${nm()}: shown in` },
-          h('legend', { class: 'field-label', text: 'Shown in' }),
-          h('div', { class: 'chk-group chk-inline' }, [['pool', 'Pool mode'], ['spa', 'Spa mode']].map(([m, ml]) => h('label', { class: 'check' },
+        f.spa || !(t.modes || []).includes('pool') ? h('fieldset', { class: 'chk-set', 'data-name-fmt': '%s: for the', 'aria-label': `${nm()}: for the` },
+          h('legend', { class: 'field-label', text: 'For the' }),
+          h('div', { class: 'chk-group chk-inline' }, [['pool', 'Pool'], ['spa', f.spaName]].map(([m, ml]) => h('label', { class: 'check' },
             h('input', { type: 'checkbox', 'data-fid': `${p}.mode.${m}`, checked: Array.isArray(t.modes) && t.modes.includes(m), disabled: ro,
               onchange: (e) => {
                 const set = new Set(Array.isArray(t.modes) ? t.modes : []);
@@ -1540,7 +1546,7 @@
         h('p', { class: 'note tg-id', id: `gt-${i}-id`, text: `id: ${t.id}` }));
     });
     return [
-      h('p', { class: 'note', text: 'Switches guests can use on the main page, in this order. Two toggles that can\'t be on together: the second is refused (and greyed out) while the first is on.' + (f.cover ? ' "Lock when covered": it can\'t be turned on unless the pool cover is fully open.' : '') }),
+      h('p', { class: 'note', text: T('Switches guests can use on the main page under Features, in this order.' + (f.spa ? ' The ones for the hot tub only work while it is on, the ones for the pool while it is off.' : '')) + ' Two toggles that can\'t be on together: the second is refused (and greyed out) while the first is on.' + (f.cover ? ' "Lock when covered": it can\'t be turned on unless the pool cover is fully open.' : '') }),
       list.length ? h('ol', { class: 'tg-list' }, cards) : h('p', { class: 'note empty', text: 'No guest toggles.' }),
       ro ? null : h('button', {
         type: 'button', class: 'btn-secondary add-btn', 'data-fid': 'guest_toggles:add', disabled: list.length >= MAX_TOGGLES,
@@ -1606,6 +1612,7 @@
       return;
     }
     $('set-hottub').hidden = !facts(doc.equipment).spa;
+    $('set-hottub-h').textContent = T('Hot Tub On / Off');
     const parts = [['set-pool', poolForm], ['set-main', mainForm], ['set-limits', limitsForm], ['set-hottub', hottubForm],
       ['set-toggles', togglesForm], ['set-weather', weatherForm]];
     for (const [id, f] of parts) {
@@ -1752,6 +1759,7 @@
     statusMsg = msg;
     saveWarnings = Array.isArray(saved.warnings) ? saved.warnings.filter((w) => typeof w === 'string' && w) : [];
     App.adoptConfig(saved);   // the main page follows right away
+    App.refresh();            // and so does what the server derives from them
   }
 
   $('set-save').addEventListener('click', async () => {

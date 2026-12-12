@@ -37,8 +37,8 @@
     body: document.body,
     conn: $('conn'),
     banner: $('banner'),
-    modePool: $('mode-pool'),
-    modeSpa: $('mode-spa'),
+    spaSwitch: $('t-spa'),
+    spaName: $('spa-name'),
     busy: $('busy'),
     busyText: $('busy-text'),
     lightBlock: $('light-block'),
@@ -71,7 +71,6 @@
     setTemp: $('set-temp'),
     optionsCard: $('options-card'),
     temps: $('temps'),
-    modeSwitch: $('mode-switch'),
     setpoints: $('setpoints'),
     toggles: $('toggles'),
     waterCur: $('water-cur'),
@@ -93,7 +92,7 @@
     heatNum: $('heat-num'),
     heatSlider: $('heat-slider'),
     spreadNote: $('spread-note'),
-    coverHint: $('cover-hint'),
+    featuresCard: $('features-card'),
     equipFlag: $('equip-flag'),
     equipBody: $('equip-body'),
     settingsBadge: $('settings-badge'),
@@ -121,6 +120,11 @@
   const getPath = (obj, path) =>
     path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
   const view = (path) => (path in overrides ? overrides[path] : getPath(state, path));
+  /** What the owner calls the hot tub: "Hot Tub" or "Spa" (Settings → Your pool). */
+  const spaName = () => ((state && state.spa_name) === 'Spa' ? 'Spa' : 'Hot Tub');
+  /** A text written with "Hot Tub" / "hot tub", in the owner's word for it. */
+  const spaText = (text, name = spaName()) => (name === 'Spa'
+    ? text.replace(/hot tub/gi, (m) => (m[0] === 'H' ? 'Spa' : 'spa')) : text);
   const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const unit = () => '°' + ((state && state.unit) || 'F');
@@ -368,7 +372,7 @@
 
   // ---------- mutations ----------
   const groups = {
-    mode:    { label: 'switch mode',          keys: ['mode'],             req: () => ['/api/mode', { mode: view('mode') }] },
+    mode:    { label: 'switch it',            keys: ['mode'],             req: () => ['/api/mode', { mode: view('mode') }] },
     light:   { label: 'change the light',     keys: ['light.on'],         req: () => ['/api/light', { on: !!view('light.on') }] },
     color:   { label: 'change the light color', keys: ['light.color', 'light.on'], req: () => ['/api/light/color', { color: view('light.color') }] },
     temp:    { label: 'change Temp Control',  keys: ['temp_control.setting'], req: () => ['/api/temp_control', tempBody()] },
@@ -443,7 +447,7 @@
       g.inflight = false;
       epoch += 1;
       // A Hot Tub On/Off step failure already says what happened ("Hot Tub On stopped at step 2 …").
-      toast(/^Hot Tub (On|Off) /.test(e.message) ? e.message : `Couldn't ${g.label}: ${e.message}`);
+      toast(/^(Hot Tub|Spa) (On|Off) /.test(e.message) ? e.message : `Couldn't ${g.label}: ${e.message}`);
       render();
       poll();                                 // re-sync with what actually happened
     }
@@ -523,16 +527,11 @@
     return !!state && state.connected !== false && reachable;
   }
 
-  for (const b of [el.modePool, el.modeSpa]) {
-    b.addEventListener('click', () => {
-      const target = b.dataset.target;
-      if (!controlsEnabled() || state.busy || isPending('mode')) return;
-      if (view('mode') === target) return;
-      overrides.mode = target;
-      lastRequestedMode = target;
-      request('mode', 0);
-    });
-  }
+  el.spaSwitch.addEventListener('click', () => {
+    if (!controlsEnabled() || state.busy || isPending('mode')) return;
+    overrides.mode = lastRequestedMode = view('mode') === 'spa' ? 'pool' : 'spa';
+    request('mode', 0);
+  });
 
   for (const b of [el.tcOff, el.tcMaintain, el.tcHigh]) {
     b.addEventListener('click', () => {
@@ -1065,50 +1064,91 @@
     return ['closed', 'partially_open', 'unknown'].includes(c) ? c : null;
   }
 
-  let renderedToggles = '';
-  function renderToggles(mode, connected) {
-    let covered = null;
-    const list = (state.toggles || []).filter((t) => t.available !== false && t.modes.includes(mode));
-    const sig = JSON.stringify(list.map((t) => [t.id, t.label]));
-    if (sig !== renderedToggles) {
-      renderedToggles = sig;
-      el.toggles.textContent = '';
-      for (const t of list) {
-        const b = document.createElement('button');
+  /** The subsections of Features. Without a hot tub: just the pool's, with no heading. */
+  function featureGroups(hasSpa) {
+    const list = (state.toggles || []).filter((t) => t.available !== false);
+    if (!hasSpa) return [{ id: 'pool', name: null, list: list.filter((t) => t.modes.includes('pool')) }].filter((g) => g.list.length);
+    const both = (t) => t.modes.includes('pool') && t.modes.includes('spa');
+    return [
+      { id: 'pool', name: 'Pool', list: list.filter((t) => !both(t) && t.modes.includes('pool')) },
+      { id: 'spa', name: spaName(), list: list.filter((t) => !both(t) && t.modes.includes('spa')) },
+      { id: 'both', name: `Pool & ${spaName()}`, list: list.filter(both) },
+    ].filter((g) => g.list.length);
+  }
+
+  function buildToggles(groups) {
+    el.toggles.textContent = '';
+    const make = (tag, cls, text) => {
+      const n = document.createElement(tag);
+      n.className = cls;
+      if (text != null) n.textContent = text;
+      return n;
+    };
+    for (const g of groups) {
+      const box = make('div', 'feat');
+      if (g.name) {
+        const head = make('h3', 'feat-h', g.name);
+        head.id = 'feat-h-' + g.id;
+        box.setAttribute('role', 'group');
+        box.setAttribute('aria-labelledby', head.id);
+        box.append(head);
+      }
+      const msg = make('p', 'hint feat-msg');
+      msg.id = 'feat-msg-' + g.id;
+      msg.hidden = true;
+      box.append(msg);
+      for (const t of g.list) {
+        const b = make('button', 'toggle');
         b.type = 'button';
-        b.className = 'toggle';
         b.dataset.id = t.id;
         b.id = 'tg-' + t.id;
         b.setAttribute('aria-pressed', 'false');
-        b.setAttribute('aria-describedby', 'tg-hint-' + t.id);
-        const lab = document.createElement('span');
-        lab.className = 'toggle-label';
-        lab.textContent = String(t.label);
-        const sw = document.createElement('span');
-        sw.className = 'switch';
+        const sw = make('span', 'switch');
         sw.setAttribute('aria-hidden', 'true');
-        b.append(lab, sw);
-        const hint = document.createElement('p');
-        hint.className = 'hint';
+        b.append(make('span', 'toggle-label', String(t.label)), sw);
+        const hint = make('p', 'hint');
         hint.id = 'tg-hint-' + t.id;
         hint.hidden = true;
-        el.toggles.append(b, hint);
+        box.append(b, hint);
+      }
+      el.toggles.append(box);
+    }
+  }
+
+  /** Why (part of) a subsection can't be turned on now; `names` when it isn't all of it. */
+  function coverText(cover, names) {
+    const who = names.length ? `${names.join(', ')} disabled` : 'Disabled';
+    return cover === 'unknown' ? `${who}: the panel isn't reporting the cover.`
+      : `${who} while cover is ${cover === 'closed' ? 'closed' : 'partially open'}.`;
+  }
+
+  let renderedToggles = '';
+  /** Draw the guest toggles; returns whether there are any. */
+  function renderToggles(mode, hasSpa, connected) {
+    const groups = featureGroups(hasSpa);
+    const sig = JSON.stringify(groups.map((g) => [g.id, g.name, g.list.map((t) => [t.id, t.label])]));
+    if (sig !== renderedToggles) { renderedToggles = sig; buildToggles(groups); }
+    for (const g of groups) {
+      // The other mode's equipment: it can't be turned on, only off if it still runs.
+      const wrongMode = g.id !== 'both' && g.id !== mode;
+      const covered = wrongMode ? [] : g.list.filter((t) => !view('tg.' + t.id) && coverBlock(t));
+      const msg = $('feat-msg-' + g.id);
+      msg.hidden = !wrongMode && !covered.length;
+      if (wrongMode) msg.textContent = spaText(`Disabled while hot tub is ${mode === 'spa' ? 'on' : 'off'}.`);
+      else if (covered.length) msg.textContent = coverText(coverBlock(covered[0]), covered.length < g.list.length ? covered.map((t) => t.label) : []);
+      for (const t of g.list) {
+        const b = $('tg-' + t.id);
+        const hint = $('tg-hint-' + t.id);
+        const on = !!view('tg.' + t.id);
+        const locked = !on && (wrongMode || !!coverBlock(t));
+        const blocker = on || locked ? null : blockedBy(t);
+        renderToggle(b, on, { enabled: connected && !blocker && !locked, pending: isPending(toggleGroup(t)) });
+        b.setAttribute('aria-describedby', locked ? msg.id : hint.id);
+        hint.hidden = !blocker;
+        hint.textContent = blocker ? `Turn off ${blocker} first` : '';
       }
     }
-    for (const t of list) {
-      const b = $('tg-' + t.id);
-      const hint = $('tg-hint-' + t.id);
-      if (!b || !hint) continue;
-      const on = !!view('tg.' + t.id);
-      // The cover only stops turning one on; one already on can still be turned off.
-      const cover = on ? null : coverBlock(t);
-      if (cover) covered = cover;
-      const blocker = on || cover ? null : blockedBy(t);
-      renderToggle(b, on, { enabled: connected && !blocker && !cover, pending: isPending(toggleGroup(t)) });
-      hint.hidden = !blocker;
-      hint.textContent = blocker ? `Turn off ${blocker} first` : '';
-    }
-    return { count: list.length, covered };
+    return groups.length > 0;
   }
 
   // ---------- Settings / Advanced ----------
@@ -1126,7 +1166,7 @@
       el.conn.setAttribute('aria-label', reachable ? 'Connecting' : 'Offline');
       el.conn.title = el.conn.getAttribute('aria-label');
       el.banner.hidden = reachable;
-      for (const b of [el.modePool, el.modeSpa, el.light, el.colorBtn, el.tcOff, el.tcMaintain, el.tcHigh, ...el.toggles.querySelectorAll('button')]) b.disabled = true;
+      for (const b of [el.spaSwitch, el.light, el.colorBtn, el.tcOff, el.tcMaintain, el.tcHigh, ...el.toggles.querySelectorAll('button')]) b.disabled = true;
       for (const s of [el.spaSlider, el.chillSlider, el.heatSlider]) s.disabled = true;
       return;
     }
@@ -1152,20 +1192,20 @@
     // main page sections the owner turned off (Settings → Main page)
     el.temps.hidden = !shows('temps');
     const hasSpa = !state.has || state.has.spa !== false;
-    el.title.textContent = document.title = hasSpa ? 'Pool & Spa' : 'Pool';
+    el.title.textContent = document.title = hasSpa ? `Pool & ${spaName()}` : 'Pool';
     el.setupCard.hidden = state.setup_done !== false;
-    el.modeSwitch.hidden = !shows('mode_switch') || !hasSpa;
+    el.spaSwitch.hidden = !shows('mode_switch') || !hasSpa;
+    el.spaName.textContent = spaName();
+    el.modeCard.setAttribute('aria-label', spaName());
     el.body.classList.toggle('cfg-no-weather', !shows('weather'));
     el.body.classList.toggle('cfg-no-wx-chart', !shows('weather_chart'));
 
     // mode
-    el.modePool.setAttribute('aria-pressed', String(mode === 'pool'));
-    el.modeSpa.setAttribute('aria-pressed', String(mode === 'spa'));
-    el.modePool.disabled = el.modeSpa.disabled = !connected || busy;
+    renderToggle(el.spaSwitch, mode === 'spa', { enabled: connected && !busy, pending: modePending });
     const target = modePending ? view('mode') : lastRequestedMode;
     el.busy.hidden = !busy;
-    el.busyText.textContent = target === 'spa' ? 'Turning the hot tub on…'
-      : target === 'pool' ? 'Turning the hot tub off…' : 'Changing mode…';
+    el.busyText.textContent = spaText(target === 'spa' ? 'Turning the hot tub on…'
+      : target === 'pool' ? 'Turning the hot tub off…' : 'Switching the hot tub…');
 
     // light
     const light = state.light || {};
@@ -1187,9 +1227,7 @@
 
     // panels: shared temperature layout, mode-specific set points and toggles
     const spaMode = mode === 'spa';
-    const tg = shows('toggles') ? renderToggles(mode, connected) : { count: 0, covered: null };
-    const nToggles = tg.count;
-    el.toggles.hidden = !shows('toggles');
+    el.featuresCard.hidden = !shows('toggles') || !renderToggles(mode, hasSpa, connected);
     const spa = state.spa || {};
     const pool = state.pool || null;
     setTemp(el.waterCur, spaMode ? spa.current_temp : pool && pool.current_temp);
@@ -1203,7 +1241,7 @@
     const opts = tc && Array.isArray(tc.options) ? tc.options : [];
     el.tempCtl.hidden = !opts.length;
     if (opts.length) {
-      el.tcHead.textContent = hasSpa ? `Temp Control - ${spaMode ? 'Hot Tub' : 'Pool'}` : 'Temp Control';
+      el.tcHead.textContent = hasSpa ? `Temp Control - ${spaMode ? spaName() : 'Pool'}` : 'Temp Control';
       el.tcMaintainLabel.textContent = tempLabel('maintain');
       el.tcHighLabel.textContent = tempLabel('high_heat');
       el.tcNote.textContent = `${tempLabel('maintain')} disabled: Air temp too low.`;
@@ -1243,7 +1281,7 @@
     renderSlider(el.spaSlider, el.spaWrap, spaLo, spaHi, view('spa.set_temp'), {
       enabled: spEnabled, pending: isPending('spaSet'), minEl: el.spaMin, maxEl: el.spaMax,
     });
-    el.spaSlider.setAttribute('aria-label', 'Spa set temperature');
+    el.spaSlider.setAttribute('aria-label', `${spaName()} set temperature`);
 
     // pool
     const L = pool ? poolLimits() : null;
@@ -1257,17 +1295,11 @@
       renderPoolBar(L, spEnabled, isPending('poolSet'));
       if (dual) el.spreadNote.textContent = `Chill must be ${L.spread}° higher than Heat setting`;
     }
-    // Under the toggles: why the ones locked by the cover can't be turned on.
-    el.coverHint.hidden = !tg.covered;
-    if (tg.covered) {
-      el.coverHint.textContent = tg.covered === 'unknown' ? "Disabled: the panel isn't reporting the cover."
-        : `Disabled while cover is ${tg.covered === 'closed' ? 'closed' : 'partially open'}.`;
-    }
     // A card with nothing left to show goes away.
     el.setpoints.hidden = !shows('setpoints') || (!opts.length && !canSetTemp);
-    el.optionsCard.hidden = el.setpoints.hidden && el.coverHint.hidden && nToggles === 0;
+    el.optionsCard.hidden = el.setpoints.hidden;
     el.functionCard.hidden = el.temps.hidden && el.lightBlock.hidden;
-    el.modeCard.hidden = el.modeSwitch.hidden && el.busy.hidden;
+    el.modeCard.hidden = el.spaSwitch.hidden && el.busy.hidden;
   }
 
   window.PoolApp = {
@@ -1277,6 +1309,8 @@
     adoptConfig,
     refresh: () => poll(),
     toast,
+    spaName,
+    spaText,
   };
 
   render();

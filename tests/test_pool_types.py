@@ -494,3 +494,34 @@ def test_serial_can_be_the_ending_discover_prints():
     for unclear in ("2222", "111"):  # two systems end like that; too short to mean one
         with pytest.raises(BackendError, match="no iaqua system"):
             picked(unclear)
+
+
+# ---- features by mode, and what the hot tub is called -------------------------------------
+
+def test_features_of_the_other_mode_can_only_be_turned_off(pool):
+    # Bug: all features are on the page now, so a stale page (or a direct request) could
+    # start the waterfall while the hot tub runs; or bubbles left on can't be stopped.
+    c = pool("full")
+    c.backend.home["cover_pool"] = "0"
+    toggle = lambda tid, on: c.post("/api/toggle", json={"id": tid, "on": on})
+    r = toggle("bubbles", True)
+    assert r.status_code == 409 and r.json()["detail"] == "Bubbles is disabled while the hot tub is off"
+    c.backend.state.spa_mode = True
+    r = toggle("water_features", True)
+    assert r.status_code == 409 and "while the hot tub is on" in r.json()["detail"]
+    assert toggle("bubbles", True).status_code == 200
+    c.backend.state.spa_mode = False
+    assert toggle("bubbles", False).status_code == 200
+    assert c.backend.extra["aux_2"] is False
+
+
+def test_spa_name_is_used_in_messages_and_only_the_two_are_accepted(pool):
+    # Bug: an owner who picked "Spa" still getting "hot tub" in the server's messages.
+    c = pool("full")
+    assert c.get("/api/state").json()["spa_name"] == "Hot Tub"
+    configure(c, equipment={"spa_name": "Spa"})
+    assert c.get("/api/state").json()["spa_name"] == "Spa"
+    assert c.post("/api/toggle", json={"id": "bubbles", "on": True}).json()["detail"].endswith("while the spa is off")
+    d = c.get("/api/config").json()
+    d["equipment"]["spa_name"] = "Jacuzzi"
+    assert c.put("/api/config", json=d).status_code == 422

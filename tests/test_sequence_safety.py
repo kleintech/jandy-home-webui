@@ -138,6 +138,7 @@ def test_sequence_stops_when_the_state_after_a_step_cant_be_read(failure):
 def test_guest_toggle_reversed_while_settling_is_refused_not_dropped(cloud, tmp_path):
     # Bug: Bubbles on, the cloud still says off, Bubbles off -> the library thinks
     # it's already off and sends nothing, the page says OK, the blower keeps running.
+    cloud._home("spa_pump")["spa_pump"] = "1"  # the blower only works with the hot tub on
     c, _ = owner(cloud, tmp_path)
     lagging(cloud)
     assert c.post("/api/toggle", json={"id": "bubbles", "on": True}).status_code == 200
