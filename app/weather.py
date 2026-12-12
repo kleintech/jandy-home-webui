@@ -1,8 +1,7 @@
 """Short-range weather for the guest page (Open-Meteo, no API key).
 
 `GET /api/weather` returns current conditions, the next ~6 hours of temperature,
-rain chance, cloud cover and humidity, a one-line summary, and a one-line swim
-comfort note (`swim`, from app.comfort) that also uses the pool's water temperature. Data is fetched lazily on
+rain chance, cloud cover and humidity, and a one-line summary. Data is fetched lazily on
 request, cached for 10 minutes, and the last good response is served if a refresh
 fails. Nothing here touches the pool controller; a weather failure only ever
 produces ``{"available": false}`` or a stale payload.
@@ -20,7 +19,6 @@ from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo
 
-from .comfort import swim_comfort
 
 import httpx
 from fastapi import APIRouter, Request
@@ -545,75 +543,6 @@ def get_service() -> WeatherService:
     return _service
 
 
-POOL_SNAPSHOT_MAX_AGE = timedelta(minutes=5)   # older pool readings aren't "now"
-SWIM_WEATHER_MAX_AGE = timedelta(minutes=60)   # older weather can't drive "right now"
-
-
-def pool_water_f(request: Request) -> tuple[float | None, str | None]:
-    """(water °F, None) from the pool service's last snapshot, or (None, reason) with
-    reason "offline", "spa" (spa mode: the pool sensor isn't read), "pump_off" or
-    "unknown" (no service, old snapshot, implausible value).
-    Reads only what the page's own /api/state polls keep fresh; never polls. After an
-    idle spell the weather request can land before the page's first /api/state
-    refresh, so a snapshot older than POOL_SNAPSHOT_MAX_AGE is treated as unknown."""
-    svc = getattr(request.app.state, "svc", None)
-    snap = getattr(svc, "snap", None)
-    if snap is None:
-        return None, "unknown"
-    if not getattr(snap, "connected", False):
-        return None, "offline"
-    at = getattr(svc, "updated_at", None)
-    if isinstance(at, datetime):
-        if at.tzinfo is None:
-            at = at.astimezone()
-        if datetime.now(UTC) - at > POOL_SNAPSHOT_MAX_AGE:
-            return None, "unknown"
-    t = _num(getattr(snap, "pool_temp", None))
-    if t is None:
-        if getattr(snap, "spa_mode", False):
-            return None, "spa"
-        if not getattr(snap, "filter_pump", False):
-            return None, "pump_off"
-        return None, "unknown"
-    if str(getattr(snap, "unit", "F")).upper().startswith("C"):
-        t = t * 9 / 5 + 32
-    return (t, None) if 33 <= t <= 110 else (None, "unknown")
-
-
-def _weather_fresh(data: dict[str, Any], now: datetime) -> bool:
-    """False when the payload is stale (refresh failing) or older than
-    SWIM_WEATHER_MAX_AGE: the swim note describes *right now*."""
-    if data.get("stale"):
-        return False
-    try:
-        at = datetime.fromisoformat(data["updated_at"])
-    except (KeyError, TypeError, ValueError):
-        return False
-    if at.tzinfo is None:
-        at = at.astimezone()
-    return now - at <= SWIM_WEATHER_MAX_AGE
-
-
-def add_swim(data: dict[str, Any], water_f: float | None, reason: str | None = None,
-             now: datetime | None = None) -> dict[str, Any]:
-    """Attach the swim comfort note to an available, fresh payload. Never raises: on
-    any error (or old weather) the payload is returned without `swim`, so weather
-    still shows. `now` is aware (defaults to the current time)."""
-    if not data.get("available"):
-        return data
-    try:
-        now = now or datetime.now(UTC)
-        if not _weather_fresh(data, now):
-            return data
-        cur = data.get("current") or {}
-        swim = swim_comfort(water_f, cur, data.get("hourly") or [], cur.get("is_day"),
-                            now=now, water_reason=reason)
-    except Exception as exc:  # noqa: BLE001 - comfort must never break weather
-        log.warning("swim comfort failed: %s", exc)
-        return data
-    return dict(data, swim=swim) if swim else data
-
-
 @router.get("/api/weather")
 async def weather(request: Request):
     service = get_service()
@@ -628,13 +557,4 @@ async def weather(request: Request):
     except Exception as exc:  # noqa: BLE001 - weather must never raise
         log.warning("weather location from settings failed: %s", exc)
     data = await service.get()
-    try:
-        water, reason = pool_water_f(request)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("pool temp unavailable for swim comfort: %s", exc)
-        water, reason = None, "unknown"
-    try:
-        now = service.now()
-    except Exception:  # noqa: BLE001
-        now = None
-    return JSONResponse(add_swim(data, water, reason, now), headers={"Cache-Control": "no-store"})
+    return JSONResponse(data, headers={"Cache-Control": "no-store"})

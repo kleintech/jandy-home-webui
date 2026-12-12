@@ -50,6 +50,15 @@
     sheetClose: $('color-close'),
     chips: $('chips'),
     functionCard: $('function-card'),
+    modeCard: $('mode-card'),
+    tempCtl: $('temp-ctl'),
+    tcHead: $('tc-h'),
+    tcOff: $('tc-off'),
+    tcMaintain: $('tc-maintain'),
+    tcMaintainSub: $('tc-maintain-sub'),
+    tcHigh: $('tc-high'),
+    tcNote: $('tc-note'),
+    setTemp: $('set-temp'),
     optionsCard: $('options-card'),
     temps: $('temps'),
     modeSwitch: $('mode-switch'),
@@ -278,6 +287,7 @@
     mode:    { label: 'switch mode',          keys: ['mode'],             req: () => ['/api/mode', { mode: view('mode') }] },
     light:   { label: 'change the light',     keys: ['light.on'],         req: () => ['/api/light', { on: !!view('light.on') }] },
     color:   { label: 'change the light color', keys: ['light.color', 'light.on'], req: () => ['/api/light/color', { color: view('light.color') }] },
+    temp:    { label: 'change Temp Control',  keys: ['temp_control.setting'], req: () => ['/api/temp_control', { setting: view('temp_control.setting') }] },
     spaSet:  { label: 'set the spa temperature', keys: ['spa.set_temp'],  req: () => ['/api/spa/setpoint', { set_temp: view('spa.set_temp') }] },
     poolSet: {
       label: 'set the pool temperature',
@@ -377,10 +387,38 @@
   el.toast.addEventListener('click', () => { el.toast.hidden = true; });
 
   // ---------- derived limits ----------
+  /** Temp Control setting as shown (local change first); null on an older server. */
+  function tempSetting() {
+    if (!state || !state.temp_control) return null;
+    const v = view('temp_control.setting');
+    return v === 'off' || v === 'maintain' || v === 'high_heat' ? v : null;
+  }
+
+  // High Heat runs the gas heater on the Heat set point only, so Chill is hidden.
+  // Its caps are higher (pool.high_heat_max; Maintain keeps heat_max / chill_max).
+  // The panel still holds a Chill set point and the server still wants it at least
+  // the spread above Heat, so raising Heat pushes the hidden Chill up (as with the
+  // two thumbs) and Heat stops where Chill can't follow.
+  function poolLimits() {
+    const L = poolLimitsAll();
+    if (tempSetting() !== 'high_heat') return L;
+    // High Heat has its own, higher caps (the gas heater); older servers don't send
+    // them, so the Maintain caps apply there.
+    const p = state.pool;
+    const hhHeat = num(p.high_heat_max);
+    const hhChill = num(p.high_heat_chill_max);
+    if (!L.chill) return hhHeat === null ? L : { ...L, heatHi: Math.max(L.heatLo, hhHeat) };
+    const chillHi = hhChill === null ? L.chillHi : Math.max(L.chillLo, hhChill);
+    const heatHi = Math.max(L.heatLo, Math.min(hhHeat === null ? L.heatHi : hhHeat, chillHi - L.spread));
+    return { ...L, heatHi, chillHi, heatOnly: true };
+  }
+  /** Whether the Chill thumb and number are on screen. */
+  const showChill = (L) => !!(L && L.chill && !L.heatOnly);
+
   // Heat is the LOW set point, Chill the HIGH one; chill >= heat + spread.
   // Ranges come from the server; anything missing falls back to the other side's
   // limits (or wide defaults) so the sliders stay usable on an older backend.
-  function poolLimits() {
+  function poolLimitsAll() {
     const p = state.pool;
     const spread = Math.max(0, num(p.min_spread) ?? 0);
     if (!p.chill_supported) {
@@ -407,6 +445,17 @@
       overrides.mode = target;
       lastRequestedMode = target;
       request('mode', 0);
+    });
+  }
+
+  for (const b of [el.tcOff, el.tcMaintain, el.tcHigh]) {
+    b.addEventListener('click', () => {
+      if (!controlsEnabled() || b.disabled || !state.temp_control) return;
+      if (state.busy || isPending('mode')) return;
+      const setting = b.dataset.setting;
+      if (view('temp_control.setting') === setting) return;
+      overrides['temp_control.setting'] = setting;
+      request('temp', 0);
     });
   }
 
@@ -501,7 +550,7 @@
   }
   function setChill(v) {
     const L = poolLimits();
-    if (!L.chill) return;
+    if (!showChill(L)) return;
     let chill = clamp(v, L.chillLo, L.chillHi);
     let heat = num(view('pool.heat_set'));
     if (heat === null || heat > chill - L.spread) heat = chill - L.spread;
@@ -527,7 +576,7 @@
     const r = el.poolBar.getBoundingClientRect();
     const t = parseFloat(getComputedStyle(el.poolBar).getPropertyValue('--thumb')) || 32;
     const lo = L.heatLo;
-    const hi = L.chill ? Math.max(lo, L.chillHi) : L.heatHi;
+    const hi = showChill(L) ? Math.max(lo, L.chillHi) : L.heatHi;
     const usable = Math.max(1, r.width - t);
     return {
       L,
@@ -578,15 +627,17 @@
 
   el.poolBar.addEventListener('pointerdown', (e) => {
     if (gesture || !controlsEnabled() || !state || !state.pool) return;
+    // Temp Control Off locks the set points (the bar is drawn .disabled).
+    if (el.poolBar.classList.contains('disabled')) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (e.pointerType === 'mouse') e.preventDefault();   // no text selection
     const G = barGeom();
     const L = G.L;
     const xh = G.x(shownSet(L, 'heat'));
-    const xc = L.chill ? G.x(shownSet(L, 'chill')) : Infinity;
+    const xc = showChill(L) ? G.x(shownSet(L, 'chill')) : Infinity;
     const x = e.clientX;
     let which;
-    if (!L.chill) which = 'heat';
+    if (!showChill(L)) which = 'heat';
     else if (Math.abs(xc - xh) < 1) {
       // Thumbs on top of each other: the side of the finger decides, or else the
       // direction of the first move.
@@ -735,7 +786,7 @@
   // limits) and is sized/offset to cover just its part of the bar, so its native
   // thumb lands on the shared scale.
   function renderPoolBar(L, enabled, pending) {
-    const dual = L.chill;
+    const dual = showChill(L);
     const lo = L.heatLo;
     const hi = dual ? Math.max(lo, L.chillHi) : L.heatHi;
     const f = (v) => (hi > lo ? clamp((v - lo) / (hi - lo), 0, 1) : 0);
@@ -875,8 +926,15 @@
     return t.blocked_by || null;
   }
 
+  /** "closed" / "partially_open" when the pool cover keeps this toggle off, else null. */
+  function coverBlock(t) {
+    const c = t.cover_blocked;
+    return c === 'closed' || c === 'partially_open' ? c : null;
+  }
+
   let renderedToggles = '';
   function renderToggles(mode, connected) {
+    let covered = null;
     const list = (state.toggles || []).filter((t) => t.available !== false && t.modes.includes(mode));
     const sig = JSON.stringify(list.map((t) => [t.id, t.label]));
     if (sig !== renderedToggles) {
@@ -909,12 +967,15 @@
       const hint = $('tg-hint-' + t.id);
       if (!b || !hint) continue;
       const on = !!view('tg.' + t.id);
-      const blocker = on ? null : blockedBy(t);
-      renderToggle(b, on, { enabled: connected && !blocker, pending: isPending(toggleGroup(t)) });
+      // The cover only stops turning one on; one already on can still be turned off.
+      const cover = on ? null : coverBlock(t);
+      if (cover) covered = cover;
+      const blocker = on || cover ? null : blockedBy(t);
+      renderToggle(b, on, { enabled: connected && !blocker && !cover, pending: isPending(toggleGroup(t)) });
       hint.hidden = !blocker;
       hint.textContent = blocker ? `Turn off ${blocker} first` : '';
     }
-    return list.length;
+    return { count: list.length, covered };
   }
 
   // ---------- Settings / Advanced ----------
@@ -932,7 +993,7 @@
       el.conn.setAttribute('aria-label', reachable ? 'Connecting' : 'Offline');
       el.conn.title = el.conn.getAttribute('aria-label');
       el.banner.hidden = reachable;
-      for (const b of [el.modePool, el.modeSpa, el.light, el.colorBtn, ...el.toggles.querySelectorAll('button')]) b.disabled = true;
+      for (const b of [el.modePool, el.modeSpa, el.light, el.colorBtn, el.tcOff, el.tcMaintain, el.tcHigh, ...el.toggles.querySelectorAll('button')]) b.disabled = true;
       for (const s of [el.spaSlider, el.chillSlider, el.heatSlider]) s.disabled = true;
       return;
     }
@@ -960,7 +1021,6 @@
     el.modeSwitch.hidden = !shows('mode_switch');
     el.body.classList.toggle('cfg-no-weather', !shows('weather'));
     el.body.classList.toggle('cfg-no-wx-chart', !shows('weather_chart'));
-    el.body.classList.toggle('cfg-no-swim', !shows('swim'));
 
     // mode
     el.modePool.setAttribute('aria-pressed', String(mode === 'pool'));
@@ -992,12 +1052,46 @@
     // panels: shared temperature layout, mode-specific set points and toggles
     const spaMode = mode === 'spa';
     el.setpoints.hidden = !shows('setpoints');
-    const nToggles = shows('toggles') ? renderToggles(mode, connected) : 0;
+    const tg = shows('toggles') ? renderToggles(mode, connected) : { count: 0, covered: null };
+    const nToggles = tg.count;
     el.toggles.hidden = !shows('toggles');
     const spa = state.spa || {};
     const pool = state.pool || null;
     setTemp(el.waterCur, spaMode ? spa.current_temp : pool && pool.current_temp);
     setTemp(el.airCur, state.air_temp);
+
+    // Temp Control (absent on an older server: Set Temp works as before)
+    const tc = state.temp_control || null;
+    const setting = tempSetting();
+    el.tempCtl.hidden = !tc;
+    if (tc) {
+      const opts = Array.isArray(tc.options) ? tc.options : [];
+      el.tcHead.textContent = `Temp Control - ${spaMode ? 'Hot Tub' : 'Pool'}`;
+      const tcBusy = !connected || busy;
+      const airBlocked = tc.maintain_blocked === 'air';
+      el.tcMaintain.hidden = !opts.includes('maintain') || tc.maintain_blocked === 'no_heatpump';
+      el.tcOff.hidden = !opts.includes('off');
+      el.tcHigh.hidden = !opts.includes('high_heat');
+      for (const b of [el.tcOff, el.tcMaintain, el.tcHigh]) {
+        b.setAttribute('aria-pressed', String(b.dataset.setting === setting));
+        b.disabled = tcBusy;
+        b.classList.toggle('pending', b.dataset.setting === setting && isPending('temp'));
+      }
+      // Maintain stays visible but can't be picked while the air is too cold
+      // (unless it is what the panel is already doing).
+      const maintainOff = airBlocked && setting !== 'maintain';
+      if (maintainOff) el.tcMaintain.disabled = true;
+      el.tcMaintainSub.hidden = !maintainOff;
+      el.tcNote.hidden = !maintainOff || el.tcMaintain.hidden;
+      // Only describe Maintain by the note while it applies (a hidden element that
+      // is referenced still gives the button its description).
+      if (el.tcNote.hidden) el.tcMaintain.removeAttribute('aria-describedby');
+      else el.tcMaintain.setAttribute('aria-describedby', 'tc-note');
+    }
+    const tempOff = setting === 'off';
+    el.setTemp.classList.toggle('off', tempOff);
+    if (tempOff) el.setTemp.setAttribute('aria-disabled', 'true'); else el.setTemp.removeAttribute('aria-disabled');
+    const spEnabled = connected && !tempOff;
 
     // spa
     el.spaCol.hidden = !spaMode;
@@ -1005,29 +1099,29 @@
     const spaLo = num(spa.set_min) ?? 80;
     const spaHi = Math.max(spaLo, num(spa.set_max) ?? 104);
     renderSlider(el.spaSlider, el.spaWrap, spaLo, spaHi, view('spa.set_temp'), {
-      enabled: connected, pending: isPending('spaSet'), minEl: el.spaMin, maxEl: el.spaMax,
+      enabled: spEnabled, pending: isPending('spaSet'), minEl: el.spaMin, maxEl: el.spaMax,
     });
     el.spaSlider.setAttribute('aria-label', 'Spa set temperature');
 
     // pool
     const L = pool ? poolLimits() : null;
-    const dual = !!(L && L.chill);
+    const dual = showChill(L);
     el.poolSp.hidden = spaMode || !pool;
     el.poolSp.classList.toggle('single', !dual);
     el.chillCol.hidden = !dual;
     el.chillSlider.hidden = !dual;
     el.spreadNote.hidden = spaMode || !dual || !(L.spread > 0);
     if (pool) {
-      renderPoolBar(L, connected, isPending('poolSet'));
-      if (dual) el.spreadNote.textContent = `Chill stays at least ${L.spread}° above Heat.`;
+      renderPoolBar(L, spEnabled, isPending('poolSet'));
+      if (dual) el.spreadNote.textContent = `Chill must be ${L.spread}° higher than Heat setting`;
     }
-    // Under the pool toggles. Informational only: the cover_pool 1/0 mapping isn't
-    // confirmed, so the toggles stay usable and the panel has the final say.
-    el.coverHint.hidden = spaMode || !pool || nToggles === 0
-      || !(pool.cover_hint === true && pool.covered === true);
+    // Under the pool toggles: why Spillover / Water Features can't be turned on.
+    el.coverHint.hidden = spaMode || !tg.covered;
+    if (tg.covered) el.coverHint.textContent = `Disabled while cover is ${tg.covered === 'closed' ? 'closed' : 'partially open'}.`;
     // A card with nothing left to show goes away.
     el.optionsCard.hidden = !shows('setpoints') && el.coverHint.hidden && nToggles === 0;
-    el.functionCard.hidden = el.temps.hidden && el.modeSwitch.hidden && el.lightBlock.hidden && el.busy.hidden;
+    el.functionCard.hidden = el.temps.hidden && el.lightBlock.hidden;
+    el.modeCard.hidden = el.modeSwitch.hidden && el.busy.hidden;
   }
 
   window.PoolApp = {

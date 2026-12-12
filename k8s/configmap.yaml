@@ -12,7 +12,9 @@ data:
   # Features (the first virtual aux, "Aux V1", renamed on the panel).
   JANDY_WATER_FEATURES_DEVICE: aux_4
   POLL_SECONDS: "15"
-  SPA_MAX: "103"
+  SPA_MAX: "104"
+  # Pool heat cap while Temp Control is High Heat (gas heater).
+  POOL_HIGH_HEAT_MAX: "99"
   POOL_HEAT_MIN: "82"
   POOL_CHILL_MAX: "92"
   POOL_MIN_SPREAD: "5"

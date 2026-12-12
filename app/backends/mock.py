@@ -112,6 +112,7 @@ class MockBackend:
             s,
             light_colors=list(s.light_colors),
             pool_covered=equipment.pool_covered(home),
+            pool_cover=equipment.pool_cover(home),
             equipment=equipment.build(home, status="Online", firmware=SAMPLE_FIRMWARE,
                                       aux_on=aux_on, scenes_on=["Spillover"] if s.spillover else []),
             advanced=self._advanced(),

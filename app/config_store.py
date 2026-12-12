@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError, model_validator
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +58,9 @@ class Limits:
     pool_heat_max: int = 92
     pool_chill_max: int = 92
     min_spread: int = 5
+    # Pool heat set point, highest while Temp Control is High Heat (gas heater). The
+    # caps above apply in Maintain (heat pump/chiller).
+    pool_high_heat_max: int = 99
 
 
 class ConfigInvalid(ValueError):
@@ -81,7 +84,6 @@ class _M(BaseModel):
 class MainPage(_M):
     weather: StrictBool = True
     weather_chart: StrictBool = True
-    swim: StrictBool = True
     temps: StrictBool = True
     mode_switch: StrictBool = True
     light: StrictBool = True
@@ -97,6 +99,18 @@ class LimitsDoc(_M):
     pool_heat_max: StrictInt
     pool_chill_max: StrictInt
     min_spread: StrictInt
+    # Settings saved before High Heat existed have no value: they get the default,
+    # raised to their own pool_heat_max so they still pass the rules and load.
+    pool_high_heat_max: StrictInt = Limits.pool_high_heat_max
+
+    @model_validator(mode="before")
+    @classmethod
+    def _old_docs(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "pool_high_heat_max" not in data:
+            hm = data.get("pool_heat_max")
+            if isinstance(hm, int) and not isinstance(hm, bool) and hm > Limits.pool_high_heat_max:
+                data = {**data, "pool_high_heat_max": hm}
+        return data
 
     def to_limits(self) -> Limits:
         return Limits(**self.model_dump())
@@ -184,7 +198,7 @@ def parse(data: Any) -> AppConfig:
 def limit_problems(lim: Limits, names: dict[str, str] | None = None) -> list[str]:
     """Consistency rules for guest limits (shared with the start-up env check)."""
     n = names or {k: k for k in ("spa_min", "spa_max", "pool_heat_min", "pool_heat_max",
-                                 "pool_chill_max", "min_spread")}
+                                 "pool_chill_max", "min_spread", "pool_high_heat_max")}
     return [
         msg for bad, msg in [
             (lim.spa_min > lim.spa_max, f"{n['spa_min']} > {n['spa_max']}"),
@@ -194,6 +208,8 @@ def limit_problems(lim: Limits, names: dict[str, str] | None = None) -> list[str
             (lim.pool_heat_min > lim.pool_heat_max, f"{n['pool_heat_min']} > {n['pool_heat_max']}"),
             (lim.pool_heat_min + lim.min_spread > lim.pool_chill_max,
              f"{n['pool_heat_min']} + {n['min_spread']} > {n['pool_chill_max']}"),
+            (lim.pool_high_heat_max < lim.pool_heat_max,
+             f"{n['pool_high_heat_max']} < {n['pool_heat_max']}"),
         ] if bad
     ]
 
@@ -201,7 +217,8 @@ def limit_problems(lim: Limits, names: dict[str, str] | None = None) -> list[str
 def check_document(cfg: AppConfig) -> AppConfig:
     """House rules on a parsed document. Returns it with conflicts made symmetric."""
     lim = cfg.limits
-    for name in ("spa_min", "spa_max", "pool_heat_min", "pool_heat_max", "pool_chill_max"):
+    for name in ("spa_min", "spa_max", "pool_heat_min", "pool_heat_max", "pool_chill_max",
+                 "pool_high_heat_max"):
         v = getattr(lim, name)
         if not PANEL_MIN <= v <= PANEL_MAX:
             raise ConfigInvalid(f"limits.{name}: must be between {PANEL_MIN} and {PANEL_MAX}")
@@ -299,7 +316,7 @@ def build_defaults(limits: Limits, weather: dict[str, Any], keys: dict[str, str]
         for tid, label, modes, conflicts in DEFAULT_TOGGLES if tid in present
     ]
     lim = {k: getattr(limits, k) for k in ("spa_min", "spa_max", "pool_heat_min", "pool_heat_max",
-                                           "pool_chill_max", "min_spread")}
+                                           "pool_chill_max", "min_spread", "pool_high_heat_max")}
     # Typed through the model, but not held to check_document's ranges: env limits
     # already passed the start-up check and are the operator's call.
     return AppConfig.model_validate({

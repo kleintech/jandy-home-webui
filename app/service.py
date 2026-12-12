@@ -8,15 +8,19 @@ the server and not just by the sliders.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 import re
+import tempfile
 import time
+from pathlib import Path
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
 from .backends.base import Backend, BackendError, Snapshot, StaleData, Switch
-from .config_store import AppConfig, ConfigInvalid, ConfigStore, LightStep, Limits, SpaMaxStep
+from .config_store import PANEL_MAX, AppConfig, ConfigInvalid, ConfigStore, LightStep, Limits, SpaMaxStep
 
 __all__ = ["Limits", "PoolService", "RuleError", "SequenceError", "UnknownToggle"]
 
@@ -72,6 +76,18 @@ ROLE_LABELS = {
     "water_features": "Water Features", "light": "The light",
 }
 SCENE_KEY = re.compile(r"onetouch_\d{1,2}")
+# Temp Control (guest): which heat sources run.
+#   off       heat pump/chiller, pool heater and spa heater all off
+#   maintain  heat pump/chiller only (pool mode only, and only when the air is warm
+#             enough for the heat pump to be worth running)
+#   high_heat the gas heater: pool heater in pool mode, spa heater in spa mode
+TEMP_SETTINGS = ("off", "maintain", "high_heat")
+HEATPUMP_KEY = "heatpump"
+MAINTAIN_MIN_AIR_F = 60
+# Guest toggles that the pool cover blocks (by the device role they drive).
+COVER_BLOCKED_ROLES = ("spillover", "water_features")
+# The Temp Control setting saved when Hot Tub On runs, restored by Hot Tub Off.
+RESTORE_FILE = "temp_control.json"
 SCENE_TOGGLE_WARNING = "OneTouch scenes can switch pumps and heaters; guests will be able to run it"
 
 
@@ -84,7 +100,7 @@ class PoolService:
         # Live settings (limits, Hot Tub sequences, guest toggles, weather). Without a
         # store: defaults from `limits`, kept in memory.
         self.config = config or ConfigStore(None, limits or Limits())
-        # Show "the pool cover is closed" under Spillover / Water Features.
+        # Lock Spillover / Water Features (on) while the pool cover is not open.
         self.cover_hint = cover_hint
         self.idle_seconds = idle_seconds
         self._last_viewer = float("-inf")
@@ -107,6 +123,12 @@ class PoolService:
         self.busy: str | None = None
         self._lock = asyncio.Lock()
         self._poller: asyncio.Task | None = None
+        # Pool heat sources from before Hot Tub On; None = nothing to restore.
+        # Kept next to the settings file so a restart while the hot tub runs still
+        # restores it.
+        cfg_path = getattr(self.config, "path", None)
+        self._restore_path: Path | None = Path(cfg_path).parent / RESTORE_FILE if cfg_path else None
+        self._restore: dict[str, bool | None] | None = self._load_restore()
 
     # ---- lifecycle -----------------------------------------------------------------
 
@@ -383,8 +405,187 @@ class PoolService:
                 "modes": list(t.modes),
                 "available": self._key_known(t.key),
                 "blocked_by": blocker.label if blocker else None,
+                # The pool cover's state ("closed" / "partially_open") when it keeps
+                # this toggle from being turned on, else None.
+                "cover_blocked": self._cover_blocks(t.key),
             })
         return out
+
+    def _cover_blocking(self) -> str | None:
+        """The cover state that blocks Spillover / Water Features, or None."""
+        if not self.cover_hint:
+            return None
+        c = self.snap.pool_cover
+        return c if c in ("closed", "partially_open") else None
+
+    def _cover_blocks(self, key: str) -> str | None:
+        if self._role_of(key) not in COVER_BLOCKED_ROLES:
+            return None
+        return self._cover_blocking()
+
+    # ---- temp control --------------------------------------------------------------
+
+    def _heatpump_on(self) -> bool | None:
+        d = self._devices().get(HEATPUMP_KEY)
+        return None if d is None else bool(d.get("on"))
+
+    def temp_control_setting(self) -> str:
+        """What the panel is doing now, as a Temp Control setting."""
+        s = self.snap
+        if s.spa_mode:
+            return "high_heat" if s.spa_heater else "off"
+        if s.pool_heater:
+            return "high_heat"
+        return "maintain" if self._heatpump_on() else "off"
+
+    def _maintain_blocker(self) -> str | None:
+        """Why Maintain can't be picked now (a short code), or None."""
+        if self.snap.spa_mode:
+            return "mode"
+        if self._heatpump_on() is None:
+            return "no_heatpump"
+        air = self._air_f()
+        if air is None or air < MAINTAIN_MIN_AIR_F:
+            return "air"
+        return None
+
+    def _air_f(self) -> float | None:
+        """Air temperature in °F (a °C panel's reading converted), or None."""
+        a = self.snap.air_temp
+        if not isinstance(a, (int, float)):
+            return None
+        return a * 9 / 5 + 32 if str(self.snap.unit or "F").upper().startswith("C") else float(a)
+
+    @staticmethod
+    def _high_heat_limits(lim: Limits, chill_supported: bool) -> dict[str, int]:
+        """Pool caps while Temp Control is High Heat. The panel keeps chill at least
+        min_spread above heat, so heat stops where chill would pass the panel's top."""
+        heat_max = max(lim.pool_heat_max, lim.pool_high_heat_max)
+        if chill_supported:
+            heat_max = min(heat_max, PANEL_MAX - lim.min_spread)
+        return {"high_heat_max": heat_max,
+                "high_heat_chill_max": max(lim.pool_chill_max, min(PANEL_MAX, heat_max + lim.min_spread))}
+
+    async def _fit_maintain_setpoints(self) -> None:
+        """Before Maintain: bring pool set points left high by High Heat back under
+        the Maintain caps (pool_heat_max / pool_chill_max), keeping the spread."""
+        lim = self.limits
+        heat, chill = self.snap.pool_heat_set, self.snap.pool_chill_set
+        if heat is None:
+            return
+        cap = lim.pool_heat_max
+        if chill is not None:
+            cap = min(cap, lim.pool_chill_max - lim.min_spread)
+        new_heat = min(heat, cap)
+        new_chill = None if chill is None else min(max(chill, new_heat + lim.min_spread), lim.pool_chill_max)
+        if new_heat == heat and new_chill == chill:
+            return
+        await self.backend.set_pool_setpoints(new_heat, new_chill)
+        self._note_setpoints(pool_heat_set=new_heat, pool_chill_set=new_chill)
+
+    def temp_control_state(self) -> dict[str, Any]:
+        spa = self.snap.spa_mode
+        return {
+            "setting": self.temp_control_setting(),
+            "options": ["off", "high_heat"] if spa else list(TEMP_SETTINGS),
+            "maintain_blocked": self._maintain_blocker(),
+            "maintain_min_air": MAINTAIN_MIN_AIR_F,
+        }
+
+    def _load_restore(self) -> dict[str, bool | None] | None:
+        if self._restore_path is None:
+            return None
+        try:
+            v = json.loads(self._restore_path.read_text(encoding="utf-8")).get("restore")
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, AttributeError) as exc:
+            log.warning("ignoring %s: %s", self._restore_path, exc)
+            return None
+        if (isinstance(v, dict) and isinstance(v.get("pool_heater"), bool)
+                and (v.get("heatpump") is None or isinstance(v.get("heatpump"), bool))):
+            return {"pool_heater": v["pool_heater"], "heatpump": v.get("heatpump")}
+        log.warning("ignoring %s: unexpected contents", self._restore_path)
+        return None
+
+    def _save_restore(self, value: dict[str, bool | None] | None) -> None:
+        """Remember (or forget) the pool heat sources to restore. A failed write is
+        logged, never fatal: the in-memory value still works until a restart."""
+        self._restore = value
+        if self._restore_path is None:
+            return
+        d = self._restore_path.parent
+        tmp = None
+        try:
+            if value is None:
+                self._restore_path.unlink(missing_ok=True)
+                return
+            d.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=".tc-", suffix=".tmp", dir=d)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({"restore": value}, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self._restore_path)
+            tmp = None
+        except OSError as exc:
+            log.error("can't save %s: %s", self._restore_path, exc)
+        finally:
+            if tmp is not None:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+
+    async def _apply_temp(self, setting: str, spa: bool) -> None:
+        """Switch the heat sources for a setting: everything that must be off first,
+        then the one that must be on. Never toggles what is already right."""
+        keys = self._switch_keys()
+        hp = self._heatpump_on() is not None
+        want = {
+            "pool_heater": setting == "high_heat" and not spa,
+            "spa_heater": setting == "high_heat" and spa,
+        }
+        want_hp = setting == "maintain"
+        if want_hp and not hp:
+            raise RuleError("there is no heat pump on the controller")
+        offs = [n for n, on in want.items() if not on and n in keys]
+        ons = [n for n, on in want.items() if on]
+        for n in offs:
+            await self._ensure(n, False)  # type: ignore[arg-type]
+        if hp and not want_hp:
+            await self._ensure_key(HEATPUMP_KEY, False)
+        if want_hp:
+            await self._ensure_key(HEATPUMP_KEY, True)
+        for n in ons:
+            if n not in keys:
+                raise RuleError(f"{ROLE_LABELS[n]} isn't on the controller")
+            await self._ensure(n, True)  # type: ignore[arg-type]
+
+    async def set_temp_control(self, setting: str) -> dict[str, Any]:
+        if setting not in TEMP_SETTINGS:
+            raise RuleError(f"unknown temp control setting {setting!r}")
+
+        async def action() -> None:
+            spa = self.snap.spa_mode
+            if setting == "maintain":
+                why = self._maintain_blocker()
+                if why == "mode":
+                    raise RuleError("Maintain isn't available while the hot tub is on")
+                if why == "no_heatpump":
+                    raise RuleError("there is no heat pump on the controller")
+                if why == "air":
+                    raise RuleError(f"Maintain is disabled while the air is below {MAINTAIN_MIN_AIR_F}°")
+            if self._restore is not None:
+                # A guest change while the hot tub runs: Hot Tub Off won't restore
+                # the earlier pool setting (owner's rule). In pool mode a leftover
+                # (Hot Tub On that never reached spa) is stale anyway.
+                self._save_restore(None)
+            if setting == "maintain":
+                await self._fit_maintain_setpoints()
+            await self._apply_temp(setting, spa)
+
+        return await self._run(action)
 
     # ---- state ---------------------------------------------------------------------
 
@@ -427,6 +628,9 @@ class PoolService:
                 ),
                 "chill_min": lim.pool_heat_min + lim.min_spread,
                 "chill_max": lim.pool_chill_max,
+                # While Temp Control is High Heat (the chill set point unused, but
+                # still kept min_spread above heat).
+                **self._high_heat_limits(lim, chill_supported),
                 "min_spread": lim.min_spread,
                 "chill_supported": chill_supported,
                 "spillover_available": s.spillover_available,
@@ -435,7 +639,10 @@ class PoolService:
                 # From the panel's cover_pool (1 = covered, as observed); None = unknown.
                 "covered": s.pool_covered,
                 "cover_hint": self.cover_hint and s.pool_covered is True,
+                # "closed" | "partially_open" | "open" | None (unknown).
+                "cover": s.pool_cover,
             },
+            "temp_control": self.temp_control_state(),
             # Guest toggles from the settings (the fixed spa.bubbles / pool.spillover /
             # pool.water_features fields above stay for one release).
             "toggles": self.toggles_state(cfg),
@@ -619,6 +826,14 @@ class PoolService:
                     log.warning("%s step %d (%s): %s", name, i, st, problem)
                     raise RuleError(f"{name} can't run: step {i} of {n} ({self.describe_step(st)}): "
                                     f"{problem}; check Settings")
+            # Hot Tub On from pool mode remembers the pool heat sources (pool
+            # heater, heat pump) as they are, so Hot Tub Off can put back exactly
+            # that, including combinations Temp Control can't name.
+            was_spa = self.snap.spa_mode
+            saving = mode == "spa" and not was_spa
+            if saving:
+                self._save_restore({"pool_heater": bool(self.snap.pool_heater),
+                                    "heatpump": self._heatpump_on()})
             self.busy = mode
             try:
                 for i, st in enumerate(steps, 1):
@@ -643,10 +858,59 @@ class PoolService:
                         log.warning("%s failed at step %d (%s): %r", name, i, what, exc)
                         raise SequenceError(f"{name} stopped at step {i} of {n} ({what}); "
                                             "the steps after it weren't run") from exc
+                # Hot Tub On sends exactly its steps (the default ones turn the spa
+                # heater on, which is High Heat). Hot Tub Off then puts back the pool
+                # heat sources remembered above.
+                if mode == "pool" and was_spa and self._restore is not None:
+                    await self._restore_pool_heat(name)
             finally:
                 self.busy = None
+                # A Hot Tub On that never reached spa mode leaves nothing to restore
+                # (a later Hot Tub Off must not apply a leftover).
+                if saving and not self.snap.spa_mode:
+                    self._save_restore(None)
 
         return await self._run(action)
+
+    async def _restore_pool_heat(self, name: str) -> None:
+        """After Hot Tub Off: put the pool heater and heat pump back as they were
+        before Hot Tub On. One-shot: the saved state is dropped first, so a failure
+        never leaves a leftover for a later Hot Tub Off. The heat pump is not turned
+        back on while the air is too cold for Maintain."""
+        saved = self._restore
+        self._save_restore(None)
+        if saved is None:
+            return
+        if not await self._refresh_between_steps():
+            raise RuleError(f"{name} finished (the hot tub is off), but the controller didn't "
+                            "report its state, so Temp Control wasn't put back")
+        if self.snap.spa_mode:
+            log.warning("%s: panel still in spa mode; Temp Control not put back", name)
+            return
+        want_hp = saved.get("heatpump")
+        if want_hp and self._maintain_blocker() == "air":
+            log.info("%s: heat pump left off (air below %s°F)", name, MAINTAIN_MIN_AIR_F)
+            want_hp = False
+        hp_known = self._heatpump_on() is not None
+        has_pool = "pool_heater" in self._switch_keys()
+        want_pool = bool(saved.get("pool_heater")) and has_pool
+        try:
+            # Off first, then on; _ensure/_ensure_key skip what is already right.
+            if has_pool and not want_pool:
+                await self._ensure("pool_heater", False)
+            if hp_known and want_hp is False:
+                await self._ensure_key(HEATPUMP_KEY, False)
+            if hp_known and want_hp:
+                await self._ensure_key(HEATPUMP_KEY, True)
+            if want_pool:
+                await self._ensure("pool_heater", True)
+        except RuleError as exc:
+            raise RuleError(f"{name} finished (the hot tub is off), but Temp Control "
+                            f"couldn't be put back: {exc}") from exc
+        except Exception as exc:
+            log.warning("%s: putting Temp Control back failed: %r", name, exc)
+            raise SequenceError(f"{name} finished (the hot tub is off), but Temp Control "
+                                "couldn't be put back") from exc
 
     async def set_light(self, on: bool) -> dict[str, Any]:
         async def action() -> None:
@@ -689,8 +953,12 @@ class PoolService:
     async def set_pool_setpoints(self, heat: int, chill: int | None) -> dict[str, Any]:
         async def action() -> None:
             lim = self.limits  # under the lock, after the refresh (see set_spa_setpoint)
-            if not lim.pool_heat_min <= heat <= lim.pool_heat_max:
-                raise RuleError(f"pool heat set point must be between {lim.pool_heat_min} and {lim.pool_heat_max}")
+            heat_max, chill_max = lim.pool_heat_max, lim.pool_chill_max
+            if not self.snap.spa_mode and self.temp_control_setting() == "high_heat":
+                hh = self._high_heat_limits(lim, self.snap.pool_chill_set is not None)
+                heat_max, chill_max = hh["high_heat_max"], hh["high_heat_chill_max"]
+            if not lim.pool_heat_min <= heat <= heat_max:
+                raise RuleError(f"pool heat set point must be between {lim.pool_heat_min} and {heat_max}")
             # Checked against fresh state: whether there is a chiller decides the rules.
             if self.snap.pool_chill_set is None:
                 if chill is not None:
@@ -698,8 +966,8 @@ class PoolService:
             else:
                 if chill is None:
                     raise RuleError("chill_set is required")
-                if chill > lim.pool_chill_max:
-                    raise RuleError(f"pool chill set point can't exceed {lim.pool_chill_max}")
+                if chill > chill_max:
+                    raise RuleError(f"pool chill set point can't exceed {chill_max}")
                 if chill - heat < lim.min_spread:
                     raise RuleError(f"chill must be at least {lim.min_spread} degrees above heat")
             await self.backend.set_pool_setpoints(heat, chill)
@@ -728,6 +996,9 @@ class PoolService:
                 log.warning("guest toggle %r drives %s (%s); refused", tid, t.key, role)
                 raise RuleError(f"{t.label} runs the {ROLE_LABELS[role].lower()}; guests can't switch it")
             if on:
+                cover = self._cover_blocks(t.key)
+                if cover:
+                    raise RuleError(f"{t.label} is disabled while the cover is {cover.replace('_', ' ')}")
                 for cid in t.conflicts:
                     other = cfg.toggle(cid)
                     if other is not None and self._key_on(other.key):
@@ -752,6 +1023,8 @@ class PoolService:
 
     async def set_spillover(self, on: bool) -> dict[str, Any]:
         async def action() -> None:
+            if on and self._cover_blocking():
+                raise RuleError(f"Spillover is disabled while the cover is {self._cover_blocking().replace('_', ' ')}")
             if on and self.snap.water_features:
                 raise RuleError("turn off Water Features before Spillover")
             await self._ensure("spillover", on)
@@ -760,6 +1033,8 @@ class PoolService:
 
     async def set_water_features(self, on: bool) -> dict[str, Any]:
         async def action() -> None:
+            if on and self._cover_blocking():
+                raise RuleError(f"Water Features is disabled while the cover is {self._cover_blocking().replace('_', ' ')}")
             if on and self.snap.spillover:
                 raise RuleError("turn off Spillover before Water Features")
             await self._ensure("water_features", on)

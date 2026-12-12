@@ -9,6 +9,19 @@
   --track: #dfe5ec;
   --seg-bg: #e8edf2;
   --switch-off: #c5ced8;
+  /* Segmented controls: a sunken track with the chosen segment as a raised tile. */
+  --seg-track: #e3e8ef;
+  --seg-inset: inset 0 2px 4px rgba(15, 23, 42, .18);
+  --seg-text: #475467;
+  --seg-disabled: #98a2b3;
+  --tile-neutral: #ffffff;
+  --tile-neutral-text: #0f172a;
+  --tile-pool: linear-gradient(180deg, #1683c7 0%, #0077b6 100%);
+  --tile-pool-text: #ffffff;
+  --tile-warm: linear-gradient(180deg, #d9541a 0%, #c2410c 100%);
+  --tile-warm-text: #ffffff;
+  --tile-shadow: 0 1px 3px rgba(15, 23, 42, .25), 0 1px 1px rgba(15, 23, 42, .08);
+  --tile-glow: 0 0 12px rgba(194, 65, 12, .25);
   --shadow: 0 1px 2px rgba(15, 23, 42, .06), 0 4px 16px rgba(15, 23, 42, .05);
 
   --cool: #0077b6;         /* water blue */
@@ -46,6 +59,18 @@
     --track: #2b3847;
     --seg-bg: #0f171f;
     --switch-off: #3a4757;
+    --seg-track: #060a0e;
+    --seg-inset: inset 0 2px 5px rgba(0, 0, 0, .75);
+    --seg-text: #aab4bf;
+    --seg-disabled: #5f6b78;
+    --tile-neutral: linear-gradient(180deg, #46546a 0%, #344050 100%);
+    --tile-neutral-text: #e6edf3;
+    --tile-pool: linear-gradient(180deg, #2f6c96 0%, #24557a 100%);
+    --tile-pool-text: #eaf6ff;
+    --tile-warm: linear-gradient(180deg, #ffab7d 0%, #ff8a4a 100%);
+    --tile-warm-text: #1c0d05;
+    --tile-shadow: 0 2px 5px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .2);
+    --tile-glow: 0 0 16px rgba(255, 146, 87, .3);
     --shadow: none;
 
     --cool: #4cc2ff;
@@ -174,34 +199,48 @@ body.offline main { opacity: .6; }
 /* ---------- Segmented mode toggle ---------- */
 .segmented {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 4px;
-  padding: 4px;
-  border-radius: 14px;
-  background: var(--seg-bg);
+  padding: 5px;
+  border-radius: 17px;
+  border: 1px solid var(--border);
+  background: var(--seg-track);
+  box-shadow: var(--seg-inset);
 }
 .seg {
   min-height: var(--tap);
   border: 0;
-  border-radius: 11px;
+  border-radius: 12px;
   background: transparent;
-  color: var(--muted);
-  font-weight: 650;
+  color: var(--seg-text);
+  font: inherit;
   font-size: 17px;
+  font-weight: 700;
+  line-height: 1.15;
+  white-space: nowrap;
+  padding: 0 4px;
   cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   transition: background-color .2s, color .2s, box-shadow .2s;
 }
-.seg[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--on-accent);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, .18);
-}
+.seg[hidden] { display: none; }
+.seg-main { display: inline-flex; align-items: center; gap: 8px; }
+.seg-icon { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.seg-sub { display: block; font-size: 12px; font-weight: 400; margin-top: 1px; }
+/* The chosen segment: a raised tile. Neutral for Off; pool blue; warm only for heat. */
+.seg[aria-pressed="true"] { font-weight: 800; box-shadow: var(--tile-shadow); background: var(--tile-neutral); color: var(--tile-neutral-text); }
+.seg[aria-pressed="true"][data-kind="pool"] { background: var(--tile-pool); color: var(--tile-pool-text); }
+.seg[aria-pressed="true"][data-kind="warm"] { background: var(--tile-warm); color: var(--tile-warm-text); box-shadow: var(--tile-shadow), var(--tile-glow); }
 .seg:disabled { cursor: default; }
-/* Two-line labels: what guests care about, with the panel's mode name underneath. */
-.seg { display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.15; }
-.seg-main { display: block; }
-.seg-sub { display: block; font-size: 12px; font-weight: 600; opacity: .75; margin-top: 2px; }
-.seg:disabled:not([aria-pressed="true"]) { opacity: .5; }
+.seg:disabled:not([aria-pressed="true"]) { color: var(--seg-disabled); }
+.seg.pending { opacity: .7; }
+#mode-switch .seg { min-height: 60px; font-size: 19px; }
+#tc-switch .seg { font-size: 16px; }
+@media (max-width: 359px) { #tc-switch .seg { font-size: 14px; padding: 0 2px; } }
 
 .status {
   display: flex;
@@ -253,6 +292,8 @@ body.offline main { opacity: .6; }
   transition: transform .2s;
 }
 .toggle[aria-pressed="true"] .switch { background: var(--accent); }
+/* The light switch keeps the pool blue in both modes (not the hot tub warm). */
+#t-light[aria-pressed="true"] .switch { background: var(--cool); }
 .toggle[aria-pressed="true"] .switch::after { transform: translateX(22px); }
 
 .toggle:disabled { cursor: default; }
@@ -290,6 +331,8 @@ body.offline main { opacity: .6; }
   border-top: 1px solid var(--border);
 }
 .light-row .toggle { border-top: 0; padding-right: 12px; }
+/* Guest toggles: no divider lines between or above the rows. */
+.toggles .toggle { border-top: 0; }
 .light-row .toggle-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Grid items default to min-width:auto; let long labels ellipsize instead of
    widening the card past the screen. */
@@ -316,7 +359,8 @@ main > * { min-width: 0; }
   flex: none;
   width: 34px;
   height: 34px;
-  border: 1px solid color-mix(in srgb, var(--text) 22%, transparent);
+  /* Strong enough to see a white swatch on a white card. */
+  border: 2px solid color-mix(in srgb, var(--text) 40%, transparent);
   box-shadow: none;
 }
 .color-btn:disabled { cursor: default; }
@@ -458,7 +502,12 @@ dialog.sheet::backdrop { background: rgba(2, 6, 12, .5); }
 .card > .subhead:first-child { margin-top: 2px; }
 /* Same size as the toggle titles (Light, Bubbles, ...). */
 /* An h2 for heading order, but styled like the toggle titles, not like .card h2. */
-.card h2.subhead.set-head { font-size: 18px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--text); margin: 2px 0 6px; }
+.card h2.subhead.sec-head { font-size: 19px; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--text); margin: 2px 0 10px; }
+.tc-note { margin: 10px 2px 0; }
+.tc-rule { height: 1px; background: var(--border); margin: 16px 0 14px; }
+/* Temp Control Off: the set points don't apply, so they're dimmed and locked. */
+.set-temp.off { opacity: .4; filter: grayscale(1); }
+.card h2.subhead.set-head { font-size: 19px; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--text); margin: 2px 0 6px; }
 .note.light-note { margin: 8px 2px 0; }
 /* Water/Air readings head the Function card, above the mode switcher. */
 .temps + .segmented { margin-top: 14px; }
@@ -738,6 +787,5 @@ input[type="range"]:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 5px colo
 
 /* ---------- Main page sections the owner turned off (Settings → Main page) ---------- */
 body.cfg-no-weather #weather,
-body.cfg-no-wx-chart #weather .wx-more,
-body.cfg-no-swim #weather .wx-swim { display: none !important; }
+body.cfg-no-wx-chart #weather .wx-more { display: none !important; }
 .toggles:empty { display: none; }

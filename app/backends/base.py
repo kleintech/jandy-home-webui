@@ -50,6 +50,8 @@ class Snapshot:
     light_cycles: bool = False
     # Panel's pool cover reading: True covered, False uncovered, None unknown.
     pool_covered: bool | None = None
+    # The same reading as a position: "closed", "partially_open", "open", None unknown.
+    pool_cover: str | None = None
     # Read-only owner view built by app.equipment.build(): {"groups": [...]}.
     equipment: dict = field(default_factory=dict)
     # Owner "Advanced" model of everything controllable, from the same refresh (see

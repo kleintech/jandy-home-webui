@@ -106,6 +106,18 @@ def pool_covered(home: dict[str, Any] | None) -> bool | None:
     return {"1": True, "0": False}.get(v)
 
 
+def pool_cover(home: dict[str, Any] | None) -> str | None:
+    """The cover's position from `cover_pool`: "1" closed (seen on this panel with
+    the cover closed), "0" open, None when empty or missing. Any other value is
+    taken as "partially_open": not confirmed on a real panel, but treating an
+    unknown position as not-open is the safe side (it only disables Spillover and
+    Water Features)."""
+    v = _text((home or {}).get("cover_pool"))
+    if not v:
+        return None
+    return {"1": "closed", "0": "open"}.get(v, "partially_open")
+
+
 def panel_model(response: Any, secrets: Iterable[str] = ()) -> str | None:
     """Best-effort panel model/firmware from the `response` field.
 
@@ -172,8 +184,9 @@ def build(
     cover = _text(h.get("cover_pool"))
     covered = pool_covered(h)
     group("cover", "Pool cover", [
+        # Same reading as the cover lock: any other code counts as partly open.
         _row("cover", "Pool cover", "Closed (covered)" if covered
-             else "Open (uncovered)" if covered is False else f"Unknown ({cover})")
+             else "Open (uncovered)" if covered is False else f"Partially open ({cover})")
         if cover else None,
     ], COVER_NOTE)
 
