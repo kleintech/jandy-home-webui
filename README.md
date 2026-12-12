@@ -307,9 +307,9 @@ called) can't be turned on. They're greyed out with "Disabled while cover is clo
   running, and can be turned off as usual.
 - It covers those guest toggles only, not Advanced, the Hot Tub steps, or another OneTouch
   scene that happens to switch the same equipment.
-- It goes by the panel's `cover_pool`: `1` is closed (confirmed on a real panel), `0` is
-  taken as open, and any other value as partly open. A panel that reports nothing is never
-  locked.
+- It goes by the panel's `cover_pool`: `1` is closed, `0` is open and `3` is partly open
+  (all confirmed on a real panel). Any other value counts as partly open too. A panel that
+  reports nothing is never locked.
 
 If your panel's cover reading is wrong, turn the lock off with `POOL_COVER_HINT=0`.
 
@@ -451,7 +451,7 @@ section, the ☰ menu and the gear show how many there are ("2 alerts").
 
 | Group | Rows |
 |---|---|
-| Pool cover | Closed (covered) / Open (uncovered) / Partially open (any other code, shown with it), from `cover_pool` |
+| Pool cover | Closed (covered) / Open (uncovered) / Partially open (a code other than 0, 1 or 3 is shown with it), from `cover_pool` |
 | Pumps & heat | Filter pump, Spa mode, Spa heater, Pool heater, Solar heater (Off / Heating / On, idle), Heat pump (Off / On, idle / Running), Heat pump mode, Heat pump alert (amber) |
 | Salt cell | Status (Standby, Running, Boosting, Boost paused; anything else is shown as reported and flagged as a possible fault), output % |
 | Water chemistry | Pool/spa salinity, pH, ORP, only if the panel reports them |

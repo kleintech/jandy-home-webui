@@ -55,9 +55,8 @@ DEVICES = [  # key, label, kind
 ]
 SETPOINT_RANGE = {"min": 34, "max": 104}
 
-# The Settings "Simulator": positions as `cover_pool` codes. "2" stands in for partly
-# open; the code a real panel sends then hasn't been seen yet (equipment.pool_cover).
-SIM_COVER = {"open": "0", "partially_open": "2", "closed": "1"}
+# The Settings "Simulator": positions as the `cover_pool` codes a real panel sends.
+SIM_COVER = {"open": "0", "partially_open": "3", "closed": "1"}
 
 
 class MockBackend:
