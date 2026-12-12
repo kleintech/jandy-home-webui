@@ -327,13 +327,13 @@ class TestHotTubRestore:
 
 class TestCover:
     @pytest.mark.parametrize("raw,pos", [("1", "closed"), ("0", "open"), ("", None),
-                                         (None, None), ("2", "partially_open")])
+                                         (None, None), ("3", "partially_open"), ("2", "partially_open")])
     def test_cover_position_parsing(self, raw, pos):
         # Bug: an unknown cover code read as open, unlocking Spillover over a cover
         # that is partly closed.
         assert equipment.pool_cover({"cover_pool": raw}) == pos
 
-    @pytest.mark.parametrize("raw,word", [("1", "closed"), ("2", "partially_open")])
+    @pytest.mark.parametrize("raw,word", [("1", "closed"), ("3", "partially_open")])
     def test_spillover_and_water_features_locked_while_covered(self, backend, tmp_path, raw, word):
         # Bug: the page greys them out but the API still runs them under the cover.
         backend.home["cover_pool"] = raw

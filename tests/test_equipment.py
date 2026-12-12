@@ -101,7 +101,8 @@ def test_abnormal_states_are_flagged():
 
 
 @pytest.mark.parametrize("raw,covered,value", [("1", True, "Closed (covered)"), ("0", False, "Open (uncovered)"),
-                                               ("", None, None), ("7", None, "Partially open (7)")])
+                                               ("", None, None), ("3", None, "Partially open"),
+                                               ("7", None, "Partially open (7)")])
 def test_cover_reading(raw, covered, value):
     # Bug: an unknown/blank cover reading treated as covered (would show the
     # Spillover hint for no reason), or the reading dropped.

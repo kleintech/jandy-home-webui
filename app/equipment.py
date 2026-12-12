@@ -64,8 +64,6 @@ HEATPUMP_ALERTS = {
     "20": "Unrecognised configuration",
     "-1": "Unknown fault",
 }
-COVER_NOTE = ("As the panel reports it: 1 = covered was seen on this panel; "
-              "0 = uncovered is assumed, not yet observed.")
 MAX_TEXT = 60
 
 
@@ -107,11 +105,11 @@ def pool_covered(home: dict[str, Any] | None) -> bool | None:
 
 
 def pool_cover(home: dict[str, Any] | None) -> str | None:
-    """The cover's position from `cover_pool`: "1" closed (seen on this panel with
-    the cover closed), "0" open, None when empty or missing. Any other value is
-    taken as "partially_open": not confirmed on a real panel, but treating an
-    unknown position as not-open is the safe side (it only disables Spillover and
-    Water Features)."""
+    """The cover's position from `cover_pool`: "1" closed, "0" open, "3" partly open
+    (all three seen on a real panel with the cover in that position), None when empty
+    or missing. Any other value also counts as "partially_open": treating an unknown
+    position as not-open is the safe side (it only disables Spillover and Water
+    Features)."""
     v = _text((home or {}).get("cover_pool"))
     if not v:
         return None
@@ -186,9 +184,10 @@ def build(
     group("cover", "Pool cover", [
         # Same reading as the cover lock: any other code counts as partly open.
         _row("cover", "Pool cover", "Closed (covered)" if covered
-             else "Open (uncovered)" if covered is False else f"Partially open ({cover})")
+             else "Open (uncovered)" if covered is False
+             else "Partially open" if cover == "3" else f"Partially open ({cover})")
         if cover else None,
-    ], COVER_NOTE)
+    ])
 
     # ---- pumps & heat ------------------------------------------------------------
     hp = h.get("heatpump_info") if isinstance(h.get("heatpump_info"), dict) else {}
