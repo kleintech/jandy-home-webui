@@ -72,9 +72,9 @@ cp .env.example .env
    ```
 
    Open `http://<that-machine's-IP>:8080` on your phone. Everything works against a
-   pretend pool. With an `OWNER_PIN` set, Settings also has a **Simulator** section that
-   opens, part-opens or closes the pretend pool cover and sets the air temperature
-   (`POST /api/simulator`, mock only; a restart puts them back).
+   pretend pool. Settings also has a **Simulator** section that opens, part-opens or
+   closes the pretend pool cover and sets the air temperature (`POST /api/simulator`,
+   mock only; a restart puts them back). Changing it needs an `OWNER_PIN`.
 
 2. **Connect it to your pool.** Put your iAqualink login in `.env` (no quotes needed) and
    set `JANDY_BACKEND=iaqualink`. Then list what your panel has:

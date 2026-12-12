@@ -1529,10 +1529,11 @@
   const simBox = $('set-sim');
   let simUi = null;
   let simNext = null;        // changes not sent yet
-  let simBusy = false;
+  let simSending = null;     // the change in the request on its way
   let simTimer = null;
 
-  function simMsg(text) {
+  function simMsg(text, kind) {
+    simUi.msgKind = kind || null;
     simUi.msg.textContent = text;
     simUi.msg.hidden = !text;
   }
@@ -1541,38 +1542,45 @@
     simNext = { ...simNext, ...change };
     simMsg('');
     clearTimeout(simTimer);
-    simTimer = setTimeout(sendSim, delay);
+    simTimer = setTimeout(() => { simTimer = null; sendSim(); }, delay);
     renderSim();
   }
 
   /** One request at a time; changes made meanwhile go in the next one. */
   async function sendSim() {
-    if (simBusy || !simNext) return;
-    const body = simNext;
+    if (simSending || !simNext) return;
+    const body = simSending = simNext;
     simNext = null;
-    simBusy = true;
     try {
       const s = await req('POST', '/api/simulator', body, POST_TIMEOUT_MS);
       simUi.shown = s.simulator;
       simUi.at = performance.now();
+      if (simUi.msgKind === 'send') simMsg('');   // an earlier failure, now out of date
       App.refresh();
     } catch (e) {
       if (e.status === 401 || e.status === 403) ownerLost(e.status);
-      else simMsg(`Couldn't change it: ${e.message}`);
+      else simMsg(`Couldn't change it: ${e.message}`, 'send');
     }
-    simBusy = false;
+    simSending = null;
     renderSim();
-    if (simNext) { clearTimeout(simTimer); sendSim(); }
+    if (simNext && !simTimer) sendSim();   // a running timer means still typing
   }
 
   function buildSim() {
     const air = stepper({ fid: 'sim:air', min: SIM_AIR_MIN, max: SIM_AIR_MAX, enabled: true, label: 'Air temperature',
       onChange: (v) => {
         if (isInt(v) && v >= SIM_AIR_MIN && v <= SIM_AIR_MAX) { simChange({ air_temp: v }, 500); return; }
-        clearTimeout(simTimer);
-        if (simNext) delete simNext.air_temp;
-        simMsg(`Enter a whole number from ${SIM_AIR_MIN} to ${SIM_AIR_MAX}.`);
+        if (simNext) {
+          delete simNext.air_temp;
+          if (!Object.keys(simNext).length) simNext = null;
+        }
+        simMsg(`Enter a whole number from ${SIM_AIR_MIN} to ${SIM_AIR_MAX}.`, 'invalid');
       } });
+    // Leaving the field puts back the real value if what was typed can't be used.
+    air.querySelector('input').addEventListener('blur', () => {
+      if (simUi.msgKind === 'invalid') simMsg('');
+      renderSim();
+    });
     const covers = SIM_COVERS.map(([v, label]) => h('button', {
       type: 'button', class: 'seg', 'data-fid': 'sim:cover:' + v, 'data-cover': v, onclick: () => simChange({ cover: v }, 0),
     }, label));
@@ -1592,16 +1600,15 @@
     if (!simUi) buildSim();
     // A poll sent before our last change still has the old values.
     if (!simUi.shown || s.fetchedAt >= simUi.at) simUi.shown = s.simulator;
-    if (!ownerIn()) { simNext = null; clearTimeout(simTimer); simMsg(''); }
-    const v = { ...simUi.shown, ...simNext };
+    if (!ownerIn()) { simNext = null; clearTimeout(simTimer); simTimer = null; simMsg(''); }
+    const v = { ...simUi.shown, ...simSending, ...simNext };
     for (const b of simUi.covers) {
       b.setAttribute('aria-pressed', String(b.dataset.cover === v.cover));
       b.disabled = !ownerIn();
     }
     for (const n of simUi.air.children) n.disabled = !ownerIn();
     const input = simUi.air.querySelector('input');
-    // Never under someone typing, nor while a newer value is on its way.
-    if (document.activeElement !== input && !simBusy && !simNext && simUi.msg.hidden) input.value = String(v.air_temp);
+    if (document.activeElement !== input) input.value = String(v.air_temp);   // never under someone typing
   }
 
   // ----- save / discard / reset -----
