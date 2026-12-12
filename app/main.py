@@ -5,7 +5,7 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
@@ -34,6 +34,8 @@ class ToggleReq(BaseModel):
 class TempControl(BaseModel):
     model_config = ConfigDict(extra="forbid")
     setting: str = Field(min_length=1, max_length=20)
+    # The mode the guest was looking at; refused if the panel is in the other one.
+    mode: Literal["pool", "spa"] | None = None
 
 class Color(BaseModel):
     color: str
@@ -167,7 +169,7 @@ def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate |
 
     @app.post("/api/temp_control")
     async def temp_control(body: TempControl):
-        return await call(svc().set_temp_control(body.setting))
+        return await call(svc().set_temp_control(body.setting, body.mode))
 
     # Takes no input, so nothing else would stop another site's form from posting it.
     @app.post("/api/temp_control/stop_cold_maintain", dependencies=[Depends(owner_auth.same_origin)])

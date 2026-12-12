@@ -379,6 +379,24 @@ class TestCover:
             assert c.post("/api/toggle", json={"id": "spillover", "on": True}).status_code == 200
 
 
+class TestExpectedMode:
+    @pytest.mark.parametrize("picked,spa", [("spa", False), ("pool", True)])
+    def test_high_heat_picked_in_the_other_mode_is_refused(self, client, backend, picked, spa):
+        # Bug: hot tub High Heat (no cost warning) tapped on an outdated page lights the
+        # pool's gas heater, because the server applies it to whatever mode is on now.
+        backend.state.spa_mode = spa
+        r = client.post("/api/temp_control", json={"setting": "high_heat", "mode": picked})
+        assert r.status_code == 409
+        assert heat_calls(backend) == []
+
+    @pytest.mark.parametrize("picked,spa,heater", [("spa", True, "spa_heater"), ("pool", False, "pool_heater")])
+    def test_high_heat_in_the_right_mode_works(self, client, backend, picked, spa, heater):
+        # Bug: the comparison is inverted, so every High Heat from the page is refused.
+        backend.state.spa_mode = spa
+        assert client.post("/api/temp_control", json={"setting": "high_heat", "mode": picked}).status_code == 200
+        assert (heater, True) in heat_calls(backend)
+
+
 class TestColdMaintain:
     """Opening the page while Maintain runs in air that's now too cold for it."""
 

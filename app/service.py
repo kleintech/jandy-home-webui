@@ -562,12 +562,14 @@ class PoolService:
                 raise RuleError(f"{ROLE_LABELS[n]} isn't on the controller")
             await self._ensure(n, True)  # type: ignore[arg-type]
 
-    async def set_temp_control(self, setting: str) -> dict[str, Any]:
+    async def set_temp_control(self, setting: str, mode: str | None = None) -> dict[str, Any]:
         if setting not in TEMP_SETTINGS:
             raise RuleError(f"unknown temp control setting {setting!r}")
 
         async def action() -> None:
             spa = self.snap.spa_mode
+            if mode is not None and (mode == "spa") != spa:
+                raise RuleError(f"the {'hot tub' if spa else 'pool'} is on now; check the page and try again")
             if setting == "maintain":
                 why = self._maintain_blocker()
                 if why == "mode":
