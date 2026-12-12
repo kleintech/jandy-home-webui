@@ -1249,11 +1249,16 @@
         errSlot('limits.' + k)))),
       errSlot('limits'),
       'pool_high_heat' in doc.temp_control ? [   // absent on an older server
-        h('label', { class: 'check' },
-          h('input', { type: 'checkbox', 'data-fid': 'tc:pool_high_heat', checked: doc.temp_control.pool_high_heat !== false, disabled: ro,
-            'aria-describedby': 'pool-hh-note',
-            onchange: (e) => { doc.temp_control.pool_high_heat = e.currentTarget.checked; changed(); } }),
-          h('span', { text: 'Allow High Heat in Pool mode' })),
+        h('button', { type: 'button', class: 'toggle', 'data-fid': 'tc:pool_high_heat', disabled: ro,
+          'aria-pressed': String(doc.temp_control.pool_high_heat !== false), 'aria-describedby': 'pool-hh-note',
+          onclick: (e) => {
+            const on = doc.temp_control.pool_high_heat === false;
+            doc.temp_control.pool_high_heat = on;
+            e.currentTarget.setAttribute('aria-pressed', String(on));
+            changed();
+          } },
+          h('span', { class: 'toggle-label', text: 'Allow high heat in pool mode (Pool Heater in iAqualink)' }),
+          h('span', { class: 'switch', 'aria-hidden': 'true' })),
         h('p', { id: 'pool-hh-note', class: 'note', text: 'Off: guests can\'t heat the pool with High Heat. The hot tub isn\'t affected, and a pool heater that is already on stays on until someone turns it off.' }),
       ] : null,
     ];

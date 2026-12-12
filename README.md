@@ -281,9 +281,9 @@ Hot Tub mode doesn't ask. If the mode changed in the meantime (from another phon
 server refuses, so a tap meant for the hot tub never heats the pool.
 
 **The owner can turn off High Heat for the pool:** Settings → Temperature limits → **Allow
-High Heat in Pool mode** (on by default). With it off, the button is gone in Pool mode and the
-server refuses it. The hot tub isn't affected. A pool heater that is already on stays on
-until someone turns it off, and the button stays visible until then. It limits guests'
+high heat in pool mode (Pool Heater in iAqualink)** (on by default). With it off, the button
+is gone in Pool mode and the server refuses it. The hot tub isn't affected. A pool
+heater that is already on stays on until someone turns it off, and the button stays visible until then. It limits guests'
 Temp Control only, not Advanced, a OneTouch scene or the owner's Hot Tub steps.
 
 **Set points** follow the setting:
@@ -370,7 +370,7 @@ a few seconds.
 | Part | What it sets |
 |---|---|
 | **Main page** | Which parts guests see: weather card, 6-hour forecast chart, water/air temperature, Mode switch (Pool / Hot Tub), light switch, light color, Temp Control and set temperatures, guest toggles. These only hide things on the page; the server doesn't enforce them |
-| **Temperature limits** | Spa lowest/highest, pool heat lowest/highest, pool chill highest, how far chill stays above heat, and "Pool heat, highest in High Heat". Checked as you type with the server's rules (whole numbers, 34-104, lowest ≤ highest, heat lowest + spread ≤ chill highest, High Heat highest ≥ pool heat highest). Also **Allow High Heat in Pool mode**: whether guests can use the gas heater for the pool (see [Temp Control](#temp-control)) |
+| **Temperature limits** | Spa lowest/highest, pool heat lowest/highest, pool chill highest, how far chill stays above heat, and "Pool heat, highest in High Heat". Checked as you type with the server's rules (whole numbers, 34-104, lowest ≤ highest, heat lowest + spread ≤ chill highest, High Heat highest ≥ pool heat highest). Also **Allow high heat in pool mode (Pool Heater in iAqualink)**: whether guests can use the gas heater for the pool (see [Temp Control](#temp-control)) |
 | **Hot Tub On / Off** | The steps each side of the Mode switch runs, in order (up to 12): switch a pump, heater, heat pump, aux or variable-speed pump on/off; turn a OneTouch scene on/off; turn a light on, optionally with an effect; or cap the spa set point (it only ever lowers it, and never above the spa limit's highest). Add, remove and reorder steps |
 | **Guest toggles** | Up to 20 switches for guests: a label, a device (aux circuits, lights and OneTouch scenes, plus the devices the `JANDY_*_DEVICE` mapping gave Bubbles, Spillover and Water Features), Pool and/or Spa (Hot Tub) mode, and which other toggles it can't be on with (always both ways). A device mapped to the filter pump, spa mode, spa heater or pool heater can never be a guest toggle (refused on Save, and at the switch). A OneTouch scene can, but Save warns you: a scene can switch pumps and heaters, and guests will be able to run it |
 | **Weather** | The zip code and the name on the weather card. Only the name is shown to guests: until you unlock, Settings shows the weather location blank, and the server never sends it to a locked browser |
@@ -707,7 +707,7 @@ purpose, and rerun the tests when you do.
 | A toggle says "try again" | The controller sent an incomplete update or is offline. The server refuses rather than guessing |
 | A guest toggle is missing | Its device isn't on the panel (default toggles come from the `JANDY_*_DEVICE` mapping; run `python -m app.discover`), it's set for the other mode, or Main page → Guest toggles is off. Check Settings → Guest toggles |
 | Maintain says "Disabled", or turned itself off | The air is below 60°F, or the panel reports no air temperature (see [Temp Control](#temp-control)) |
-| No High Heat button in Pool mode | The owner turned it off: Settings → Temperature limits → Allow High Heat in Pool mode |
+| No High Heat button in Pool mode | The owner turned it off: Settings → Temperature limits → Allow high heat in pool mode (Pool Heater in iAqualink) |
 | Set Temp is dimmed | Temp Control is Off. Pick Maintain or High Heat |
 | Spillover or Water Features says "Disabled while cover is closed" | The panel reports the pool cover closed or partly open. If that reading is wrong, set `POOL_COVER_HINT=0` (see [Pool cover lock](#pool-cover-lock)) |
 | A changed `SPA_*` or `POOL_*` variable has no effect | Saved Settings replace it. Change it in Settings, or use Reset to defaults |

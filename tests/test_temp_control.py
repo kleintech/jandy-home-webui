@@ -488,7 +488,7 @@ class TestColdMaintain:
 
 
 class TestPoolHighHeatOff:
-    """The owner's "Allow High Heat in Pool mode" setting, turned off."""
+    """The owner's "Allow high heat in pool mode" setting, turned off."""
 
     @pytest.fixture(autouse=True)
     def high_heat_off(self, client):
