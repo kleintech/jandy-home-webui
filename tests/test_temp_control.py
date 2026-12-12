@@ -528,6 +528,15 @@ class TestPoolHighHeatOff:
         assert ("pool_heater", True) not in heat_calls(backend)
 
 
+    def test_hot_tub_off_leaves_the_owners_pool_heater_alone(self, client, backend):
+        # Bug: a guest's Hot Tub On and Off puts out the pool heater the owner lit from
+        # Advanced, though Settings says it stays on until someone turns it off.
+        backend.state.pool_heater = True
+        client.post("/api/mode", json={"mode": "spa"})
+        client.post("/api/mode", json={"mode": "pool"})
+        assert backend.state.pool_heater is True
+
+
 def test_settings_saved_before_the_high_heat_setting_still_load(tmp_path):
     # Bug: the new section is required, so an existing settings file is thrown away on
     # upgrade, or loads with High Heat turned off.

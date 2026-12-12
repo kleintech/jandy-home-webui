@@ -942,10 +942,13 @@ class PoolService:
             want_hp = False
         hp_known = self._heatpump_on() is not None
         has_pool = "pool_heater" in self._switch_keys()
-        want_pool = bool(saved.get("pool_heater")) and has_pool and self._pool_high_heat_allowed()
+        had_pool = bool(saved.get("pool_heater")) and has_pool
+        # High Heat turned off for the pool: never relight it, but if it is still
+        # burning (the owner lit it), leave it alone too.
+        want_pool = had_pool and self._pool_high_heat_allowed()
         try:
             # Off first, then on; _ensure/_ensure_key skip what is already right.
-            if has_pool and not want_pool:
+            if has_pool and not had_pool:
                 await self._ensure("pool_heater", False)
             if hp_known and want_hp is False:
                 await self._ensure_key(HEATPUMP_KEY, False)

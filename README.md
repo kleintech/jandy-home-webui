@@ -239,7 +239,7 @@ exceptions:
 
 - If someone changed Temp Control while the hot tub was on, nothing is put back.
 - The heat pump stays off if the air is below 60°F or its temperature isn't known.
-- The pool heater stays off if the owner has turned off High Heat for the pool.
+- The pool heater isn't turned back on if the owner has turned off High Heat for the pool.
 
 It's tried once. If it fails, the page says so and a later Hot Tub Off doesn't try again. The
 memory survives a restart (see [Where settings are saved](#where-settings-are-saved)).

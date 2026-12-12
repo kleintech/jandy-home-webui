@@ -313,9 +313,20 @@
     if (el.coldDlg.open) return;
     // Don't suggest High Heat where the owner has turned it off.
     el.coldHeat.hidden = !!state.temp_control && state.temp_control.pool_high_heat === false;
+    ignoreTaps(600);
     if (typeof el.coldDlg.showModal === 'function') el.coldDlg.showModal();
     else el.coldDlg.setAttribute('open', '');   // very old browsers: shown inline
   }
+
+  el.coldDlg.addEventListener('close', () => ignoreTaps(400));
+
+  // These dialogs open and close right under the finger: the second tap of a double
+  // tap must not answer the one that just opened, or press what was behind it.
+  let tapsIgnoredUntil = 0;
+  function ignoreTaps(ms) { tapsIgnoredUntil = performance.now() + ms; }
+  document.addEventListener('click', (e) => {
+    if (performance.now() < tapsIgnoredUntil) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
 
   /** The guest picked a setting themselves: nothing left to check or say. */
   function dropColdCheck() {
@@ -561,7 +572,6 @@
   // High Heat in pool mode is costly: ask first. Nothing is sent until Yes; closing
   // the dialog any other way (Nevermind, Escape) leaves everything as it was.
   let coldCheckHeld = false;
-  let heatAskedAt = 0;
   function askHighHeat() {
     if (typeof el.heatDlg.showModal !== 'function') {   // very old browsers
       if (window.confirm(el.heatBody.textContent)) chooseTemp('high_heat');
@@ -569,15 +579,12 @@
     }
     if (el.heatDlg.open) return;
     coldCheckHeld = coldCheckDue();
-    heatAskedAt = performance.now();
+    ignoreTaps(600);
     el.heatDlg.returnValue = '';   // Escape keeps the last answer otherwise
     el.heatDlg.showModal();
   }
-  // Yes can open right under the finger: the second tap of a double tap isn't an answer.
-  el.heatDlg.addEventListener('click', (e) => {
-    if (performance.now() - heatAskedAt < 600) e.preventDefault();
-  });
   el.heatDlg.addEventListener('close', () => {
+    ignoreTaps(400);
     if (coldCheckHeld) coldCheckUntil = 0;   // it waited while this was open
     if (el.heatDlg.returnValue !== 'yes') {
       if (coldSayLater) { coldSayLater = false; sayCold(); }
