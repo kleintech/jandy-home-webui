@@ -304,32 +304,52 @@
 
   const coldCheckDue = () => coldCheckTries > 0 && (!coldCheckUntil || performance.now() <= coldCheckUntil);
 
+  let coldReplyLost = false;   // asked, but never heard whether it was turned off
+
+  function sayCold() {
+    if (el.coldDlg.open) return;
+    if (typeof el.coldDlg.showModal === 'function') el.coldDlg.showModal();
+    else el.coldDlg.setAttribute('open', '');   // very old browsers: shown inline
+  }
+
   async function checkCold() {
     const g = groups.temp;
-    if (!coldCheckDue()) return;
+    if (!coldReplyLost && !coldCheckDue()) return;
     if (document.hidden || el.heatDlg.open || !controlsEnabled() || state.busy || isPending('mode') || isPending('temp')) return;
+    if (coldReplyLost) {
+      coldReplyLost = false;
+      const t = state.temp_control;
+      if (t && t.setting === 'off' && t.maintain_blocked === 'air') { coldCheckTries = 0; sayCold(); return; }
+      if (!coldCheckDue()) {
+        if (t && t.setting === 'maintain') toast("Couldn't turn Maintain off (too cold): no answer from the server");
+        return;
+      }
+    }
     if (!coldCheckUntil) coldCheckUntil = performance.now() + COLD_CHECK_MS;
     const tc = state.temp_control;
     if (!tc || tc.setting !== 'maintain' || tc.maintain_blocked !== 'air' || num(state.air_temp) === null) return;
     coldCheckTries -= 1;
     g.inflight = true;      // a tap on Temp Control meanwhile waits its turn
-    epoch += 1;
+    const asked = epoch += 1;
     render();
     try {
       const s = await api('POST', '/api/temp_control/stop_cold_maintain', {}, POST_TIMEOUT_MS);
       coldCheckTries = 0;
       g.inflight = false;
+      const alone = epoch === asked;   // else the guest did something since: newer than this
       epoch += 1;
-      applyState(s);
-      if (s.maintain_stopped && !g.dirty) {
-        if (typeof el.coldDlg.showModal === 'function') el.coldDlg.showModal();
-        else el.coldDlg.setAttribute('open', '');   // very old browsers: shown inline
-      }
+      if (alone) applyState(s);
+      else { render(); poll(); }
+      // Not over a newer choice of Temp Control or Hot Tub.
+      if (s.maintain_stopped && !g.dirty && !isPending('mode') && state.mode !== 'spa') sayCold();
     } catch (e) {
       g.inflight = false;
       epoch += 1;
+      if (e.status === 404) coldCheckTries = 0;   // an older server: nothing to ask
+      // No answer at all: it may have been done. The next poll tells.
+      else if (!e.status) coldReplyLost = !g.dirty;
       // Tried again on the next polls; say so only when giving up.
-      if (!coldCheckDue()) toast(`Couldn't turn Maintain off (too cold): ${e.message}`);
+      if (e.status && e.status !== 404 && !coldCheckDue()) toast(`Couldn't turn Maintain off (too cold): ${e.message}`);
       render();
       schedulePoll();
     }
