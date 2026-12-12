@@ -302,6 +302,18 @@
     </div>
   </dialog>
 
+  <!-- Asked before High Heat in pool mode (app.js). -->
+  <dialog id="heat-dlg" class="confirm-dlg" role="alertdialog" aria-labelledby="heat-h" aria-describedby="heat-body">
+    <div class="confirm-inner">
+      <h2 id="heat-h" class="confirm-h">Warning</h2>
+      <p id="heat-body" class="confirm-body">Using high heat for the pool can be very costly and is not recommended. Are you sure?</p>
+      <form method="dialog" class="confirm-actions">
+        <button class="btn-secondary" value="no" autofocus>Nevermind</button>
+        <button class="btn-primary" value="yes">Yes</button>
+      </form>
+    </div>
+  </dialog>
+
   <!-- Opening the page turned Maintain off because the air is too cold (app.js). -->
   <dialog id="cold-dlg" class="confirm-dlg" role="alertdialog" aria-labelledby="cold-h" aria-describedby="cold-body">
     <div class="confirm-inner">

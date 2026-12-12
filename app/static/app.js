@@ -48,6 +48,8 @@
     colorSwatch: $('light-swatch'),
     sheet: $('color-sheet'),
     coldDlg: $('cold-dlg'),
+    heatDlg: $('heat-dlg'),
+    heatBody: $('heat-body'),
     sheetClose: $('color-close'),
     chips: $('chips'),
     functionCard: $('function-card'),
@@ -281,27 +283,41 @@
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { clearTimeout(pollTimer); pollTimer = null; }
-    else { coldCheckDue = true; poll(); }
+    else { armColdCheck(); poll(); }
   });
-  window.addEventListener('pageshow', (e) => { if (e.persisted) { coldCheckDue = true; poll(); } });
+  window.addEventListener('pageshow', (e) => { if (e.persisted) { armColdCheck(); poll(); } });
 
   // ---------- Maintain while it's too cold ----------
-  // Once each time the page is opened (loaded, or brought back to the front): if
-  // Maintain is on but the air is now too cold for it, have the server turn it off
-  // and say so. The server checks again itself.
-  let coldCheckDue = true;
+  // Each time the page is opened (loaded, or brought back to the front): if Maintain
+  // is on but the air is now too cold for it, have the server turn it off and say so.
+  // The server checks again itself. The first answer after opening can be an older
+  // reading, so this looks for a short while; it stops once the server has decided.
+  const COLD_CHECK_MS = 30000;
+  const COLD_CHECK_TRIES = 3;
+  let coldCheckUntil = 0;       // 0: no usable reading yet since opening
+  let coldCheckTries = 0;
+  function armColdCheck() {
+    coldCheckUntil = 0;
+    coldCheckTries = COLD_CHECK_TRIES;
+  }
+  armColdCheck();
+
+  const coldCheckDue = () => coldCheckTries > 0 && (!coldCheckUntil || performance.now() <= coldCheckUntil);
 
   async function checkCold() {
     const g = groups.temp;
-    if (!coldCheckDue || document.hidden || !controlsEnabled() || state.busy || isPending('mode') || isPending('temp')) return;
-    coldCheckDue = false;
+    if (!coldCheckDue()) return;
+    if (document.hidden || el.heatDlg.open || !controlsEnabled() || state.busy || isPending('mode') || isPending('temp')) return;
+    if (!coldCheckUntil) coldCheckUntil = performance.now() + COLD_CHECK_MS;
     const tc = state.temp_control;
     if (!tc || tc.setting !== 'maintain' || tc.maintain_blocked !== 'air' || num(state.air_temp) === null) return;
+    coldCheckTries -= 1;
     g.inflight = true;      // a tap on Temp Control meanwhile waits its turn
     epoch += 1;
     render();
     try {
       const s = await api('POST', '/api/temp_control/stop_cold_maintain', {}, POST_TIMEOUT_MS);
+      coldCheckTries = 0;
       g.inflight = false;
       epoch += 1;
       applyState(s);
@@ -312,9 +328,10 @@
     } catch (e) {
       g.inflight = false;
       epoch += 1;
-      toast(`Couldn't turn Maintain off (too cold): ${e.message}`);
+      // Tried again on the next polls; say so only when giving up.
+      if (!coldCheckDue()) toast(`Couldn't turn Maintain off (too cold): ${e.message}`);
       render();
-      poll();
+      schedulePoll();
     }
     if (g.dirty) flush('temp');
   }
@@ -491,10 +508,39 @@
       if (state.busy || isPending('mode')) return;
       const setting = b.dataset.setting;
       if (view('temp_control.setting') === setting) return;
-      overrides['temp_control.setting'] = setting;
-      request('temp', 0);
+      if (setting === 'high_heat' && view('mode') !== 'spa') askHighHeat();
+      else chooseTemp(setting);
     });
   }
+
+  function chooseTemp(setting) {
+    overrides['temp_control.setting'] = setting;
+    request('temp', 0);
+  }
+
+  // High Heat in pool mode is costly: ask first. Nothing is sent until Yes; closing
+  // the dialog any other way (Nevermind, Escape) leaves everything as it was.
+  let coldCheckHeld = false;
+  function askHighHeat() {
+    if (typeof el.heatDlg.showModal !== 'function') {   // very old browsers
+      if (window.confirm(el.heatBody.textContent)) chooseTemp('high_heat');
+      return;
+    }
+    if (el.heatDlg.open) return;
+    coldCheckHeld = coldCheckDue();
+    el.heatDlg.returnValue = '';   // Escape keeps the last answer otherwise
+    el.heatDlg.showModal();
+  }
+  el.heatDlg.addEventListener('close', () => {
+    if (coldCheckHeld) coldCheckUntil = 0;   // it waited while this was open
+    if (el.heatDlg.returnValue !== 'yes') return;
+    // The pool may have changed while the question was open.
+    if (!controlsEnabled() || state.busy || isPending('mode') || view('mode') === 'spa') {
+      toast("High Heat wasn't turned on: the pool changed or can't be reached. Try again.");
+      return;
+    }
+    if (view('temp_control.setting') !== 'high_heat') chooseTemp('high_heat');
+  });
 
   el.light.addEventListener('click', () => toggle('light', 'light.on'));
   el.toggles.addEventListener('click', (e) => {

@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import equipment
+from app.backends.base import BackendError
 from app.backends.mock import MockBackend
 from app.config_store import ConfigStore
 from app.main import create_app
@@ -435,6 +436,30 @@ class TestColdMaintain:
         backend.state.air_temp = 40
         assert tc(client)["setting"] == "maintain"
         assert heat_calls(backend) == []
+
+    def test_forgets_a_leftover_restore(self, client, backend, tmp_path):
+        # Bug: a leftover "heat pump was on" survives, so a later Hot Tub Off turns
+        # back on the heat pump that the cold turned off.
+        backend.extra["heatpump"] = True
+        client.post("/api/mode", json={"mode": "spa"})
+        backend.state.spa_mode = False  # switched back at the panel, not from the page
+        backend.state.air_temp = 50
+        assert self.stop(client)["maintain_stopped"] is True
+        assert not (tmp_path / "temp_control.json").exists()
+
+    @pytest.mark.parametrize("broken", ["refused", "offline"])
+    def test_failure_is_an_error_not_a_message(self, client, backend, broken):
+        # Bug: the guest is told Maintain was turned off when the command failed or the
+        # panel is offline, and the heat pump keeps running.
+        backend.state.air_temp = 50
+        if broken == "offline":
+            backend.state.connected = False
+        else:
+            async def boom(key, on):
+                raise BackendError("no answer")
+            backend.adv_set_switch = boom
+        assert client.post(self.URL, json={}).status_code == 502
+        assert backend.extra["heatpump"] is True
 
     def test_refused_from_another_site(self, client, backend):
         # Bug: no body to validate, so a plain form on any web page could post it.

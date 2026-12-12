@@ -600,6 +600,8 @@ class PoolService:
             # No air reading blocks picking Maintain, but is no reason to stop it.
             if self.temp_control_setting() != "maintain" or air is None or air >= MAINTAIN_MIN_AIR_F:
                 return
+            if self._restore is not None:
+                self._save_restore(None)  # stale in pool mode, as in set_temp_control
             await self._ensure_key(HEATPUMP_KEY, False)
             stopped = True
             log.info("Maintain turned off: the air is %.0f°F, below %d°F", air, MAINTAIN_MIN_AIR_F)
