@@ -47,6 +47,10 @@
     colorBtn: $('light-color'),
     colorSwatch: $('light-swatch'),
     sheet: $('color-sheet'),
+    coldDlg: $('cold-dlg'),
+    coldHeat: $('cold-heat'),
+    heatDlg: $('heat-dlg'),
+    heatBody: $('heat-body'),
     sheetClose: $('color-close'),
     chips: $('chips'),
     functionCard: $('function-card'),
@@ -259,8 +263,10 @@
       Object.defineProperty(s, 'fetchedAt', { value: startedAt, enumerable: false });
       reachable = true;
       fetchFailures = 0;
-      if (startEpoch === epoch) applyState(s);  // else a POST raced us; its response wins
-      else render();
+      if (startEpoch === epoch) {
+        applyState(s);
+        checkCold();
+      } else render();   // a POST raced us; its response wins
     } catch (_) {
       fetchFailures += 1;
       if (fetchFailures >= FAILS_BEFORE_OFFLINE || !state) reachable = false;
@@ -278,16 +284,104 @@
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { clearTimeout(pollTimer); pollTimer = null; }
-    else poll();
+    else { armColdCheck(); poll(); }
   });
-  window.addEventListener('pageshow', (e) => { if (e.persisted) poll(); });
+  window.addEventListener('pageshow', (e) => { if (e.persisted) { armColdCheck(); poll(); } });
+
+  // ---------- Maintain while it's too cold ----------
+  // Each time the page is opened (loaded, or brought back to the front): if Maintain
+  // is on but the air is now too cold for it, have the server turn it off and say so.
+  // The server checks again itself. The first answer after opening can be an older
+  // reading, so this looks for a short while; it stops once the server has decided.
+  const COLD_CHECK_MS = 30000;
+  const COLD_CHECK_TRIES = 3;
+  let coldCheckUntil = 0;       // 0: no usable reading yet since opening
+  let coldCheckTries = 0;
+  function armColdCheck() {
+    coldCheckUntil = 0;
+    coldCheckTries = COLD_CHECK_TRIES;
+  }
+  armColdCheck();
+
+  const coldCheckDue = () => coldCheckTries > 0 && (!coldCheckUntil || performance.now() <= coldCheckUntil);
+
+  let coldError = '';        // the last try failed, or its reply was lost: it may still have worked
+  let coldSayLater = false;  // turned off while the High Heat question was open
+
+  function sayCold() {
+    if (el.heatDlg.open) { coldSayLater = true; return; }   // never one dialog over the other
+    if (el.coldDlg.open) return;
+    // Don't suggest High Heat where the owner has turned it off.
+    el.coldHeat.hidden = !!state.temp_control && state.temp_control.pool_high_heat === false;
+    ignoreTaps(600);
+    if (typeof el.coldDlg.showModal === 'function') el.coldDlg.showModal();
+    else el.coldDlg.setAttribute('open', '');   // very old browsers: shown inline
+  }
+
+  el.coldDlg.addEventListener('close', () => ignoreTaps(400));
+
+  // These dialogs open and close right under the finger: the second tap of a double
+  // tap must not answer the one that just opened, or press what was behind it.
+  let tapsIgnoredUntil = 0;
+  function ignoreTaps(ms) { tapsIgnoredUntil = performance.now() + ms; }
+  document.addEventListener('click', (e) => {
+    if (performance.now() < tapsIgnoredUntil) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+
+  /** The guest picked a setting themselves: nothing left to check or say. */
+  function dropColdCheck() {
+    coldCheckTries = 0;
+    coldError = '';
+    coldSayLater = false;
+  }
+
+  async function checkCold() {
+    const g = groups.temp;
+    if (!coldError && !coldCheckDue()) return;
+    if (document.hidden || el.heatDlg.open || !controlsEnabled() || state.busy || isPending('mode') || isPending('temp')) return;
+    const tc = state.temp_control;
+    const coldOff = (t) => !!t && t.setting === 'off' && t.maintain_blocked === 'air';
+    if (coldError && coldOff(tc)) { dropColdCheck(); sayCold(); return; }   // it did work
+    if (!coldCheckDue()) {
+      if (tc && tc.setting === 'maintain') toast(`Couldn't turn Maintain off (too cold): ${coldError}`);
+      coldError = '';
+      return;
+    }
+    if (!coldCheckUntil) coldCheckUntil = performance.now() + COLD_CHECK_MS;
+    if (!tc || tc.setting !== 'maintain' || tc.maintain_blocked !== 'air' || num(state.air_temp) === null) return;
+    coldCheckTries -= 1;
+    g.inflight = true;      // a tap on Temp Control meanwhile waits its turn
+    const asked = epoch += 1;
+    render();
+    try {
+      const s = await api('POST', '/api/temp_control/stop_cold_maintain', {}, POST_TIMEOUT_MS);
+      // An earlier try that looked failed may be the one that turned it off.
+      const stopped = s.maintain_stopped || (coldError && coldOff(s.temp_control));
+      g.inflight = false;
+      const alone = epoch === asked;   // else the guest did something since: newer than this
+      epoch += 1;
+      if (alone) applyState(s);
+      else { render(); poll(); }
+      if (!g.dirty) dropColdCheck();
+      // Not over a newer choice of Temp Control or Hot Tub.
+      if (stopped && !g.dirty && !isPending('mode') && state.mode !== 'spa') sayCold();
+    } catch (e) {
+      g.inflight = false;
+      epoch += 1;
+      if (e.status === 404) dropColdCheck();   // an older server: nothing to ask
+      else if (!g.dirty) coldError = e.message;   // the next poll tells, or tries again
+      render();
+      schedulePoll();
+    }
+    if (g.dirty) flush('temp');
+  }
 
   // ---------- mutations ----------
   const groups = {
     mode:    { label: 'switch mode',          keys: ['mode'],             req: () => ['/api/mode', { mode: view('mode') }] },
     light:   { label: 'change the light',     keys: ['light.on'],         req: () => ['/api/light', { on: !!view('light.on') }] },
     color:   { label: 'change the light color', keys: ['light.color', 'light.on'], req: () => ['/api/light/color', { color: view('light.color') }] },
-    temp:    { label: 'change Temp Control',  keys: ['temp_control.setting'], req: () => ['/api/temp_control', { setting: view('temp_control.setting') }] },
+    temp:    { label: 'change Temp Control',  keys: ['temp_control.setting'], req: () => ['/api/temp_control', tempBody()] },
     spaSet:  { label: 'set the spa temperature', keys: ['spa.set_temp'],  req: () => ['/api/spa/setpoint', { set_temp: view('spa.set_temp') }] },
     poolSet: {
       label: 'set the pool temperature',
@@ -454,10 +548,55 @@
       if (state.busy || isPending('mode')) return;
       const setting = b.dataset.setting;
       if (view('temp_control.setting') === setting) return;
-      overrides['temp_control.setting'] = setting;
-      request('temp', 0);
+      if (setting === 'high_heat' && view('mode') !== 'spa') askHighHeat();
+      else chooseTemp(setting);
     });
   }
+
+  // High Heat says which mode it was picked in, so the server refuses it if that
+  // changed meanwhile (another phone, or a queued tap): hot tub High Heat isn't asked
+  // about, and must never turn into pool High Heat.
+  let tempMode = null;
+  function tempBody() {
+    const setting = view('temp_control.setting');
+    return setting === 'high_heat' && tempMode ? { setting, mode: tempMode } : { setting };
+  }
+
+  function chooseTemp(setting) {
+    dropColdCheck();
+    tempMode = view('mode') === 'spa' ? 'spa' : 'pool';
+    overrides['temp_control.setting'] = setting;
+    request('temp', 0);
+  }
+
+  // High Heat in pool mode is costly: ask first. Nothing is sent until Yes; closing
+  // the dialog any other way (Nevermind, Escape) leaves everything as it was.
+  let coldCheckHeld = false;
+  function askHighHeat() {
+    if (typeof el.heatDlg.showModal !== 'function') {   // very old browsers
+      if (window.confirm(el.heatBody.textContent)) chooseTemp('high_heat');
+      return;
+    }
+    if (el.heatDlg.open) return;
+    coldCheckHeld = coldCheckDue();
+    ignoreTaps(600);
+    el.heatDlg.returnValue = '';   // Escape keeps the last answer otherwise
+    el.heatDlg.showModal();
+  }
+  el.heatDlg.addEventListener('close', () => {
+    ignoreTaps(400);
+    if (coldCheckHeld) coldCheckUntil = 0;   // it waited while this was open
+    if (el.heatDlg.returnValue !== 'yes') {
+      if (coldSayLater) { coldSayLater = false; sayCold(); }
+      return;
+    }
+    // The pool may have changed while the question was open.
+    if (!controlsEnabled() || state.busy || isPending('mode') || view('mode') === 'spa') {
+      toast("High Heat wasn't turned on: the pool changed or can't be reached. Try again.");
+      return;
+    }
+    if (view('temp_control.setting') !== 'high_heat') chooseTemp('high_heat');
+  });
 
   el.light.addEventListener('click', () => toggle('light', 'light.on'));
   el.toggles.addEventListener('click', (e) => {

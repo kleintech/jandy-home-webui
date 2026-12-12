@@ -197,6 +197,7 @@ dialog.settings-sheet {
   font-size: 17px;
   cursor: pointer;
 }
+.btn-primary.btn-warm { background: var(--warm); color: var(--tile-warm-text); }   /* heat */
 .btn-primary:disabled { opacity: .45; cursor: default; }
 .btn-primary:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 

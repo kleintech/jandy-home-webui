@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import equipment
+from app.backends.base import BackendError
 from app.backends.mock import MockBackend
 from app.config_store import ConfigStore
 from app.main import create_app
@@ -376,3 +377,176 @@ class TestCover:
         backend.home["cover_pool"] = "1"
         with make_client(backend, tmp_path, cover_hint=False) as c:
             assert c.post("/api/toggle", json={"id": "spillover", "on": True}).status_code == 200
+
+
+class TestExpectedMode:
+    @pytest.mark.parametrize("picked,spa", [("spa", False), ("pool", True)])
+    def test_high_heat_picked_in_the_other_mode_is_refused(self, client, backend, picked, spa):
+        # Bug: hot tub High Heat (no cost warning) tapped on an outdated page lights the
+        # pool's gas heater, because the server applies it to whatever mode is on now.
+        backend.state.spa_mode = spa
+        r = client.post("/api/temp_control", json={"setting": "high_heat", "mode": picked})
+        assert r.status_code == 409
+        assert heat_calls(backend) == []
+
+    @pytest.mark.parametrize("picked,spa,heater", [("spa", True, "spa_heater"), ("pool", False, "pool_heater")])
+    def test_high_heat_in_the_right_mode_works(self, client, backend, picked, spa, heater):
+        # Bug: the comparison is inverted, so every High Heat from the page is refused.
+        backend.state.spa_mode = spa
+        assert client.post("/api/temp_control", json={"setting": "high_heat", "mode": picked}).status_code == 200
+        assert (heater, True) in heat_calls(backend)
+
+
+class TestColdMaintain:
+    """Opening the page while Maintain runs in air that's now too cold for it."""
+
+    URL = "/api/temp_control/stop_cold_maintain"
+
+    def stop(self, client):
+        r = client.post(self.URL, json={})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def test_turns_the_heat_pump_off(self, client, backend):
+        # Bug: the page says Maintain was turned off while the heat pump keeps running.
+        backend.state.air_temp = 59
+        s = self.stop(client)
+        assert s["maintain_stopped"] is True
+        assert s["temp_control"]["setting"] == "off"
+        assert backend.extra["heatpump"] is False
+        assert heat_calls(backend) == [("heatpump", False)]
+
+    def test_second_page_gets_no_message(self, client, backend):
+        # Bug: a second phone's request toggles the heat pump back on, or is told it
+        # turned something off when it didn't.
+        backend.state.air_temp = 59
+        self.stop(client)
+        assert self.stop(client)["maintain_stopped"] is False
+        assert heat_calls(backend) == [("heatpump", False)]
+
+    @pytest.mark.parametrize("air,unit", [(60, "F"), (78, "F"), (16, "C"), (None, "F")])
+    def test_left_alone_when_not_too_cold(self, client, backend, air, unit):
+        # Bug: off at exactly the minimum, a Celsius 16 (61F) read as 16F, or a missing
+        # air reading treated as cold: a healthy pool loses its heat.
+        backend.state.air_temp, backend.state.unit = air, unit
+        assert self.stop(client)["maintain_stopped"] is False
+        assert heat_calls(backend) == []
+
+    @pytest.mark.parametrize("on", ["pool_heater", "spa_mode"])
+    def test_only_stops_maintain(self, client, backend, on):
+        # Bug: cold air cancels High Heat (the very thing the message recommends), or
+        # switches pool equipment while the hot tub is running.
+        backend.state.air_temp = 40
+        setattr(backend.state, on, True)
+        assert self.stop(client)["maintain_stopped"] is False
+        assert heat_calls(backend) == []
+
+    def test_decides_from_a_fresh_reading(self, client, backend):
+        # Bug: the server trusts the last poll (cold) after the air has warmed up.
+        backend.state.air_temp = 50
+        assert tc(client)["maintain_blocked"] == "air"
+        backend.state.air_temp = 65
+        assert self.stop(client)["maintain_stopped"] is False
+
+    def test_just_reading_the_state_switches_nothing(self, client, backend):
+        # Bug: the rule moves into GET /api/state, so any monitor or link preview
+        # turns off pool equipment.
+        backend.state.air_temp = 40
+        assert tc(client)["setting"] == "maintain"
+        assert heat_calls(backend) == []
+
+    def test_forgets_a_leftover_restore(self, client, backend, tmp_path):
+        # Bug: a leftover "heat pump was on" survives, so a later Hot Tub Off turns
+        # back on the heat pump that the cold turned off.
+        backend.extra["heatpump"] = True
+        client.post("/api/mode", json={"mode": "spa"})
+        backend.state.spa_mode = False  # switched back at the panel, not from the page
+        backend.state.air_temp = 50
+        assert self.stop(client)["maintain_stopped"] is True
+        assert not (tmp_path / "temp_control.json").exists()
+
+    @pytest.mark.parametrize("broken", ["refused", "offline"])
+    def test_failure_is_an_error_not_a_message(self, client, backend, broken):
+        # Bug: the guest is told Maintain was turned off when the command failed or the
+        # panel is offline, and the heat pump keeps running.
+        backend.state.air_temp = 50
+        if broken == "offline":
+            backend.state.connected = False
+        else:
+            async def boom(key, on):
+                raise BackendError("no answer")
+            backend.adv_set_switch = boom
+        assert client.post(self.URL, json={}).status_code == 502
+        assert backend.extra["heatpump"] is True
+
+    def test_refused_from_another_site(self, client, backend):
+        # Bug: no body to validate, so a plain form on any web page could post it.
+        backend.state.air_temp = 40
+        assert client.post(self.URL, json={}, headers={"Origin": "http://evil.example"}).status_code == 403
+        assert client.post(self.URL, content="", headers={"content-type": "text/plain"}).status_code == 415
+        assert heat_calls(backend) == []
+
+
+class TestPoolHighHeatOff:
+    """The owner's "Allow high heat in pool mode" setting, turned off."""
+
+    @pytest.fixture(autouse=True)
+    def high_heat_off(self, client):
+        cfg = client.app.state.svc.app_config().model_copy(deep=True)
+        cfg.temp_control.pool_high_heat = False
+        client.app.state.svc.config.save(cfg, cfg.version)
+
+    def test_refused_and_not_offered_for_the_pool(self, client, backend):
+        # Bug: only the button is hidden, so an already open page (or the API) still
+        # lights the pool's gas heater.
+        assert tc(client)["options"] == ["off", "maintain"]
+        assert set_tc(client, "high_heat").status_code == 409
+        assert heat_calls(backend) == []
+
+    def test_hot_tub_high_heat_still_works(self, client, backend):
+        # Bug: the setting takes High Heat away from the hot tub too, leaving it cold.
+        backend.state.spa_mode = True
+        assert tc(client)["options"] == ["off", "high_heat"]
+        assert set_tc(client, "high_heat").status_code == 200
+        assert ("spa_heater", True) in heat_calls(backend)
+
+    def test_a_running_pool_heater_is_shown_and_can_be_turned_off(self, client, backend):
+        # Bug: High Heat vanishes while the heater burns, so nothing on the page shows it.
+        backend.state.pool_heater = True
+        s = tc(client)
+        assert s["setting"] == "high_heat" and "high_heat" in s["options"]
+        assert set_tc(client, "off").status_code == 200
+        assert tc(client)["options"] == ["off", "maintain"]
+
+    def test_hot_tub_off_does_not_relight_the_pool_heater(self, client, backend):
+        # Bug: High Heat comes back through the Hot Tub Off restore.
+        backend.state.pool_heater = True
+        client.post("/api/mode", json={"mode": "spa"})
+        backend.state.pool_heater = False
+        backend.calls.clear()
+        assert client.post("/api/mode", json={"mode": "pool"}).status_code == 200
+        assert ("pool_heater", True) not in heat_calls(backend)
+
+
+    def test_hot_tub_off_leaves_the_owners_pool_heater_alone(self, client, backend):
+        # Bug: a guest's Hot Tub On and Off puts out the pool heater the owner lit from
+        # Advanced, though Settings says it stays on until someone turns it off.
+        backend.state.pool_heater = True
+        client.post("/api/mode", json={"mode": "spa"})
+        client.post("/api/mode", json={"mode": "pool"})
+        assert backend.state.pool_heater is True
+
+
+def test_settings_saved_before_the_high_heat_setting_still_load(tmp_path):
+    # Bug: the new section is required, so an existing settings file is thrown away on
+    # upgrade, or loads with High Heat turned off.
+    store = ConfigStore(tmp_path / "c.json")
+    cfg = store.current({})
+    store.save(cfg, cfg.version)
+    doc = json.loads((tmp_path / "c.json").read_text())
+    del doc["temp_control"]
+    doc["limits"]["spa_max"] = 101
+    (tmp_path / "c.json").write_text(json.dumps(doc))
+    again = ConfigStore(tmp_path / "c.json")
+    assert again.saved and again.current({}).limits.spa_max == 101
+    assert again.current({}).temp_control.pool_high_heat is True

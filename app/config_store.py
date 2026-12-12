@@ -116,6 +116,12 @@ class LimitsDoc(_M):
         return Limits(**self.model_dump())
 
 
+class TempControlDoc(_M):
+    # Off: guests can't pick High Heat (the gas heater) for the pool. Hot tub High Heat
+    # and the owner's Advanced controls aren't affected.
+    pool_high_heat: StrictBool = True
+
+
 class SwitchStep(_M):
     action: Literal["switch"]
     key: str = Field(pattern=KEY_RE)
@@ -163,6 +169,7 @@ class AppConfig(_M):
     version: StrictInt = 0
     main_page: MainPage = Field(default_factory=MainPage)
     limits: LimitsDoc
+    temp_control: TempControlDoc = Field(default_factory=TempControlDoc)
     hot_tub_on: list[Step]
     hot_tub_off: list[Step]
     guest_toggles: list[GuestToggle]

@@ -942,7 +942,7 @@
     const d = clone(src);
     delete d.version;
     delete d.warnings;
-    for (const k of ['main_page', 'limits', 'weather']) if (!d[k] || typeof d[k] !== 'object') d[k] = {};
+    for (const k of ['main_page', 'limits', 'temp_control', 'weather']) if (!d[k] || typeof d[k] !== 'object') d[k] = {};
     for (const k of ['hot_tub_on', 'hot_tub_off', 'guest_toggles']) if (!Array.isArray(d[k])) d[k] = [];
     return d;
   }
@@ -1134,8 +1134,8 @@
     if (steps.some((s) => s.action === 'switch' && s.key === 'spa_pump' && (s.on !== false) === on)) return '';
     const spa = devLabel('spa_pump') || 'Spa mode';
     return on
-      ? `The Hot Tub switch shows spa mode from the panel; without '${spa} on' it will stay on Hot Tub Off.`
-      : `The Hot Tub switch shows spa mode from the panel; without '${spa} off' it will stay on Hot Tub On.`;
+      ? `The Mode switch shows spa mode from the panel; without '${spa} on' it will stay on Pool.`
+      : `The Mode switch shows spa mode from the panel; without '${spa} off' it will stay on Hot Tub.`;
   }
 
   function errSlot(path) {
@@ -1248,6 +1248,19 @@
           h('span', { class: 'unit-suffix', text: '°' })),
         errSlot('limits.' + k)))),
       errSlot('limits'),
+      'pool_high_heat' in doc.temp_control ? [   // absent on an older server
+        h('button', { type: 'button', class: 'toggle', 'data-fid': 'tc:pool_high_heat', disabled: ro,
+          'aria-pressed': String(doc.temp_control.pool_high_heat !== false), 'aria-describedby': 'pool-hh-note',
+          onclick: (e) => {
+            const on = doc.temp_control.pool_high_heat === false;
+            doc.temp_control.pool_high_heat = on;
+            e.currentTarget.setAttribute('aria-pressed', String(on));
+            changed();
+          } },
+          h('span', { class: 'toggle-label', text: 'Allow high heat in pool mode (Pool Heater in iAqualink)' }),
+          h('span', { class: 'switch', 'aria-hidden': 'true' })),
+        h('p', { id: 'pool-hh-note', class: 'note', text: 'Off: guests can\'t heat the pool with High Heat. The hot tub isn\'t affected, and a pool heater that is already on stays on until someone turns it off.' }),
+      ] : null,
     ];
   }
 
