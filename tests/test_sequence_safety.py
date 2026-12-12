@@ -23,10 +23,10 @@ from tests.test_iaqualink_backend import make_backend
 PIN = "13572468"
 
 
-def owner(cloud, tmp_path, **mapping):
-    backend = asyncio.run(make_backend(cloud, **mapping))
+def owner(cloud, tmp_path):
+    backend = asyncio.run(make_backend(cloud))
     svc = PoolService(backend, poll_seconds=3600, stale_retry_seconds=0,
-                      config=ConfigStore(tmp_path / "c.json", Limits(), weather={}))
+                      config=ConfigStore(tmp_path / "c.json", Limits()))
     c = TestClient(create_app(svc, OwnerGate(PIN, b"secret")))
     c.__enter__()
     assert c.post("/api/advanced/unlock", json={"pin": PIN}).status_code == 200
@@ -216,7 +216,7 @@ def test_device_gone_or_changed_mid_sequence_stops_before_its_step(tmp_path, cha
     # switch step's aux is now a OneTouch scene), after step 1; step 2 was still
     # sent, decided from the snapshot read before the sequence.
     backend = MockBackend()
-    store = ConfigStore(tmp_path / "c.json", Limits(), weather={})
+    store = ConfigStore(tmp_path / "c.json", Limits())
     svc = PoolService(backend, poll_seconds=3600, stale_retry_seconds=0, config=store)
     orig = backend._advanced
 
@@ -244,32 +244,34 @@ def test_device_gone_or_changed_mid_sequence_stops_before_its_step(tmp_path, cha
 
 # ---- B5: guest toggles never drive pumps or heaters ---------------------------------
 
-def test_guest_toggle_on_a_device_mapped_to_the_filter_pump_is_refused_at_save(cloud, tmp_path):
-    # Bug: JANDY_FILTER_PUMP_DEVICE=aux_1 and a guest toggle on aux_1 saved: any guest
-    # could switch the filter pump off.
-    c, _ = owner(cloud, tmp_path, filter_pump="aux_1")
-    r = save(c, guest_toggles=[{"id": "x", "key": "aux_1", "label": "X", "modes": ["pool"],
+@pytest.mark.parametrize("key", ["pool_pump", "spa_pump", "spa_heater", "pool_heater", "heatpump"])
+def test_guest_toggle_on_a_pump_or_heater_is_refused_at_save(cloud, tmp_path, key):
+    # Bug: a guest toggle saved on the filter pump or a heater: any guest could switch
+    # the pump off, or light the heater past the Temp Control rules.
+    c, _ = owner(cloud, tmp_path)
+    r = save(c, guest_toggles=[{"id": "x", "key": key, "label": "X", "modes": ["pool"],
                                 "conflicts": []}])
     assert r.status_code == 422
-    assert r.json()["detail"] == "guest_toggles.0.key: aux_1 runs the filter pump; guests can't switch it"
+    assert r.json()["detail"].startswith("guest_toggles.0.key: ")
 
 
-def test_guest_toggle_saved_before_the_device_became_the_pump_is_refused(cloud, tmp_path):
-    # Bug: settings saved with a toggle on aux_1, then the env map made aux_1 the
-    # filter pump; the toggle still switched it.
+@pytest.mark.parametrize("key", ["pool_pump", "heatpump"])
+def test_hand_edited_guest_toggle_on_a_pump_or_heater_is_refused(cloud, tmp_path, key):
+    # Bug: only the save checks the device, so a hand-edited file lets guests switch
+    # the filter pump or heat pump.
     path = tmp_path / "c.json"
     path.write_text(json.dumps({
         "version": 1, "limits": {"spa_min": 80, "spa_max": 103, "pool_heat_min": 82, "pool_heat_max": 92,
                                  "pool_chill_max": 92, "min_spread": 5},
         "hot_tub_on": [], "hot_tub_off": [], "weather": {},
-        "guest_toggles": [{"id": "x", "key": "aux_1", "label": "X", "modes": ["pool"], "conflicts": []}]}))
-    backend = asyncio.run(make_backend(cloud, filter_pump="aux_1"))
-    svc = PoolService(backend, poll_seconds=3600, config=ConfigStore(path, Limits(), weather={}))
+        "guest_toggles": [{"id": "x", "key": key, "label": "X", "modes": ["pool"], "conflicts": []}]}))
+    backend = asyncio.run(make_backend(cloud))
+    svc = PoolService(backend, poll_seconds=3600, config=ConfigStore(path, Limits()))
     with TestClient(create_app(svc, OwnerGate(PIN, b"secret"))) as c:
         cloud.sent.clear()
         r = c.post("/api/toggle", json={"id": "x", "on": True})
     assert r.status_code == 409
-    assert r.json()["detail"] == "X runs the filter pump; guests can't switch it"
+    assert r.json()["detail"] == "X runs a pump or heater; guests can't switch it"
     assert cmds(cloud) == []
 
 

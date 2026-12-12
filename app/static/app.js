@@ -53,6 +53,10 @@
     heatBody: $('heat-body'),
     sheetClose: $('color-close'),
     chips: $('chips'),
+    title: $('page-title'),
+    setupCard: $('setup-card'),
+    coldTitle: $('cold-h'),
+    coldHeatName: $('cold-heat-name'),
     functionCard: $('function-card'),
     modeCard: $('mode-card'),
     tempCtl: $('temp-ctl'),
@@ -61,6 +65,8 @@
     tcMaintain: $('tc-maintain'),
     tcMaintainSub: $('tc-maintain-sub'),
     tcHigh: $('tc-high'),
+    tcMaintainLabel: $('tc-maintain-label'),
+    tcHighLabel: $('tc-high-label'),
     tcNote: $('tc-note'),
     setTemp: $('set-temp'),
     optionsCard: $('options-card'),
@@ -177,28 +183,10 @@
     notify();
   }
 
-  // An older server has no state.toggles: build the same list from its fixed
-  // Bubbles / Spillover / Water Features fields and their own endpoints.
   function guestToggles(s) {
-    if (Array.isArray(s.toggles)) {
-      return s.toggles.filter((t) => t && typeof t.id === 'string' && /^[a-z0-9_]{1,30}$/.test(t.id))
-        .map((t) => ({ ...t, modes: Array.isArray(t.modes) ? t.modes : ['pool', 'spa'] }));
-    }
-    const out = [];
-    const spa = s.spa || {}, pool = s.pool || null;
-    if ('bubbles' in spa) {
-      out.push({ id: 'bubbles', label: 'Bubbles', on: !!spa.bubbles, modes: ['spa'], available: true,
-        blocked_by: null, conflicts: [], url: '/api/spa/bubbles' });
-    }
-    if (pool) {
-      out.push({ id: 'spillover', label: 'Spillover', on: !!pool.spillover, modes: ['pool'],
-        available: pool.spillover_available !== false, blocked_by: pool.water_features ? 'Water Features' : null,
-        conflicts: ['water_features'], url: '/api/pool/spillover' });
-      out.push({ id: 'water_features', label: 'Water Features', on: !!pool.water_features, modes: ['pool'],
-        available: true, blocked_by: pool.spillover ? 'Spillover' : null,
-        conflicts: ['spillover'], url: '/api/pool/water_features' });
-    }
-    return out;
+    return (Array.isArray(s.toggles) ? s.toggles : [])
+      .filter((t) => t && typeof t.id === 'string' && /^[a-z0-9_]{1,30}$/.test(t.id))
+      .map((t) => ({ ...t, modes: Array.isArray(t.modes) ? t.modes : ['pool', 'spa'] }));
   }
 
   // ---------- app configuration ----------
@@ -312,7 +300,9 @@
     if (el.heatDlg.open) { coldSayLater = true; return; }   // never one dialog over the other
     if (el.coldDlg.open) return;
     // Don't suggest High Heat where the owner has turned it off.
-    el.coldHeat.hidden = !!state.temp_control && state.temp_control.pool_high_heat === false;
+    el.coldHeat.hidden = !state.temp_control || state.temp_control.pool_high_heat !== true;
+    el.coldTitle.textContent = `${tempLabel('maintain')} turned off`;
+    el.coldHeatName.textContent = tempLabel('high_heat');
     ignoreTaps(600);
     if (typeof el.coldDlg.showModal === 'function') el.coldDlg.showModal();
     else el.coldDlg.setAttribute('open', '');   // very old browsers: shown inline
@@ -343,7 +333,7 @@
     const coldOff = (t) => !!t && t.setting === 'off' && t.maintain_blocked === 'air';
     if (coldError && coldOff(tc)) { dropColdCheck(); sayCold(); return; }   // it did work
     if (!coldCheckDue()) {
-      if (tc && tc.setting === 'maintain') toast(`Couldn't turn Maintain off (too cold): ${coldError}`);
+      if (tc && tc.setting === 'maintain') toast(`Couldn't turn ${tempLabel('maintain')} off (too cold): ${coldError}`);
       coldError = '';
       return;
     }
@@ -403,11 +393,7 @@
       const id = t.id;
       g = groups[name] = {
         keys: ['tg.' + id],
-        req: () => {
-          const cur = (state.toggles || []).find((x) => x.id === id);
-          return cur && cur.url ? [cur.url, { on: !!view('tg.' + id) }]
-            : ['/api/toggle', { id, on: !!view('tg.' + id) }];
-        },
+        req: () => ['/api/toggle', { id, on: !!view('tg.' + id) }],
         timer: null, inflight: false, dirty: false,
       };
     }
@@ -486,6 +472,12 @@
     if (!state || !state.temp_control) return null;
     const v = view('temp_control.setting');
     return v === 'off' || v === 'maintain' || v === 'high_heat' ? v : null;
+  }
+
+  /** What guests call a Temp Control setting: "Heat" on a pool with one heat source. */
+  function tempLabel(setting) {
+    const labels = (state && state.temp_control && state.temp_control.labels) || {};
+    return labels[setting] || { off: 'Off', maintain: 'Maintain', high_heat: 'High Heat' }[setting];
   }
 
   // High Heat runs the gas heater on the Heat set point only, so Chill is hidden.
@@ -573,6 +565,8 @@
   // the dialog any other way (Nevermind, Escape) leaves everything as it was.
   let coldCheckHeld = false;
   function askHighHeat() {
+    const name = tempLabel('high_heat');
+    el.heatBody.textContent = `${name === 'High Heat' ? 'Using high heat' : 'Using the heater'} for the pool can be very costly and is not recommended. Are you sure?`;
     if (typeof el.heatDlg.showModal !== 'function') {   // very old browsers
       if (window.confirm(el.heatBody.textContent)) chooseTemp('high_heat');
       return;
@@ -592,7 +586,7 @@
     }
     // The pool may have changed while the question was open.
     if (!controlsEnabled() || state.busy || isPending('mode') || view('mode') === 'spa') {
-      toast("High Heat wasn't turned on: the pool changed or can't be reached. Try again.");
+      toast(tempLabel('high_heat') + " wasn't turned on: the pool changed or can't be reached. Try again.");
       return;
     }
     if (view('temp_control.setting') !== 'high_heat') chooseTemp('high_heat');
@@ -1157,7 +1151,10 @@
 
     // main page sections the owner turned off (Settings → Main page)
     el.temps.hidden = !shows('temps');
-    el.modeSwitch.hidden = !shows('mode_switch');
+    const hasSpa = !state.has || state.has.spa !== false;
+    el.title.textContent = document.title = hasSpa ? 'Pool & Spa' : 'Pool';
+    el.setupCard.hidden = state.setup_done !== false;
+    el.modeSwitch.hidden = !shows('mode_switch') || !hasSpa;
     el.body.classList.toggle('cfg-no-weather', !shows('weather'));
     el.body.classList.toggle('cfg-no-wx-chart', !shows('weather_chart'));
 
@@ -1190,7 +1187,6 @@
 
     // panels: shared temperature layout, mode-specific set points and toggles
     const spaMode = mode === 'spa';
-    el.setpoints.hidden = !shows('setpoints');
     const tg = shows('toggles') ? renderToggles(mode, connected) : { count: 0, covered: null };
     const nToggles = tg.count;
     el.toggles.hidden = !shows('toggles');
@@ -1202,10 +1198,15 @@
     // Temp Control (absent on an older server: Set Temp works as before)
     const tc = state.temp_control || null;
     const setting = tempSetting();
-    el.tempCtl.hidden = !tc;
-    if (tc) {
-      const opts = Array.isArray(tc.options) ? tc.options : [];
-      el.tcHead.textContent = `Temp Control - ${spaMode ? 'Hot Tub' : 'Pool'}`;
+    // No options: nothing on this pool to switch (no heater, or a heat pump in hot tub
+    // mode, where the panel runs it).
+    const opts = tc && Array.isArray(tc.options) ? tc.options : [];
+    el.tempCtl.hidden = !opts.length;
+    if (opts.length) {
+      el.tcHead.textContent = hasSpa ? `Temp Control - ${spaMode ? 'Hot Tub' : 'Pool'}` : 'Temp Control';
+      el.tcMaintainLabel.textContent = tempLabel('maintain');
+      el.tcHighLabel.textContent = tempLabel('high_heat');
+      el.tcNote.textContent = `${tempLabel('maintain')} disabled: Air temp too low.`;
       const tcBusy = !connected || busy;
       const airBlocked = tc.maintain_blocked === 'air';
       el.tcMaintain.hidden = !opts.includes('maintain') || tc.maintain_blocked === 'no_heatpump';
@@ -1227,7 +1228,9 @@
       if (el.tcNote.hidden) el.tcMaintain.removeAttribute('aria-describedby');
       else el.tcMaintain.setAttribute('aria-describedby', 'tc-note');
     }
-    const tempOff = setting === 'off';
+    const canSetTemp = !tc || tc.set_temp !== false;
+    el.setTemp.hidden = !canSetTemp;
+    const tempOff = setting === 'off' && opts.length > 0;
     el.setTemp.classList.toggle('off', tempOff);
     if (tempOff) el.setTemp.setAttribute('aria-disabled', 'true'); else el.setTemp.removeAttribute('aria-disabled');
     const spEnabled = connected && !tempOff;
@@ -1254,11 +1257,12 @@
       renderPoolBar(L, spEnabled, isPending('poolSet'));
       if (dual) el.spreadNote.textContent = `Chill must be ${L.spread}° higher than Heat setting`;
     }
-    // Under the pool toggles: why Spillover / Water Features can't be turned on.
-    el.coverHint.hidden = spaMode || !tg.covered;
+    // Under the toggles: why the ones locked by the cover can't be turned on.
+    el.coverHint.hidden = !tg.covered;
     if (tg.covered) el.coverHint.textContent = `Disabled while cover is ${tg.covered === 'closed' ? 'closed' : 'partially open'}.`;
     // A card with nothing left to show goes away.
-    el.optionsCard.hidden = !shows('setpoints') && el.coverHint.hidden && nToggles === 0;
+    el.setpoints.hidden = !shows('setpoints') || (!opts.length && !canSetTemp);
+    el.optionsCard.hidden = el.setpoints.hidden && el.coverHint.hidden && nToggles === 0;
     el.functionCard.hidden = el.temps.hidden && el.lightBlock.hidden;
     el.modeCard.hidden = el.modeSwitch.hidden && el.busy.hidden;
   }

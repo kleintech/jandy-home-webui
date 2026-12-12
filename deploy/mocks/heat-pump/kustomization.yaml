@@ -1,0 +1,33 @@
+# MOCK_POOL=heat_pump. See ../kustomization.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../dev
+nameSuffix: -heat-pump
+labels:
+  # Also in the selectors: these share a namespace with each other and with deploy/dev.
+  - pairs: {app.kubernetes.io/name: pool-heat-pump, app.kubernetes.io/part-of: pool-mocks}
+    includeSelectors: true
+patches:
+  - target: {kind: ConfigMap, name: pool-config}
+    patch: |
+      - op: add
+        path: /data/MOCK_POOL
+        value: heat_pump
+  # Their own dev owner PIN (optional; without it setup can't be finished).
+  - target: {kind: Deployment, name: pool}
+    patch: |
+      - op: test
+        path: /spec/template/spec/containers/0/envFrom/1/secretRef/name
+        value: pool-dev-owner
+      - op: replace
+        path: /spec/template/spec/containers/0/envFrom/1/secretRef/name
+        value: pool-mocks-owner
+  - target: {kind: Ingress, name: pool}
+    patch: |
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: pool-dev-heat-pump.lab.kleincogroup.com
+      - op: replace
+        path: /spec/rules/0/host
+        value: pool-dev-heat-pump.lab.kleincogroup.com

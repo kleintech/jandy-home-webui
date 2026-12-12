@@ -64,8 +64,8 @@ class TestSpaMode:
     def test_bubbles_maps_to_its_own_switch(self, client, backend):
         # Bug: bubbles wired to the wrong switch (checked again at device level in
         # the iaqualink backend tests).
-        client.post("/api/spa/bubbles", json={"on": True})
-        assert switch_calls(backend) == [("bubbles", True)]
+        client.post("/api/toggle", json={"id": "bubbles", "on": True})
+        assert [c for c in backend.calls if c[0] == "adv_set_switch"] == [("adv_set_switch", "aux_2", True)]
 
 
 class TestSpaSetpoint:
@@ -82,21 +82,21 @@ class TestSpaSetpoint:
 
 
 class TestPoolSetpoints:
-    # Heat is the low set point, chill the high one: heat >= 82, chill <= 92,
+    # Heat is the low set point, chill the high one: heat >= 75, chill <= 92,
     # chill >= heat + 5.
     @pytest.mark.parametrize(
         "heat,chill",
-        [(81, 90), (85, 93), (86, 90), (88, 92), (90, 85)],
-        ids=["heat-below-82", "chill-above-92", "spread-4", "spread-4-at-ceiling", "old-orientation"],
+        [(74, 90), (85, 93), (86, 90), (88, 92), (90, 85)],
+        ids=["heat-below-75", "chill-above-92", "spread-4", "spread-4-at-ceiling", "old-orientation"],
     )
     def test_rejects_out_of_rules(self, client, backend, heat, chill):
-        # Bug: server trusting the sliders, letting heat < 82, chill > 92 or a
+        # Bug: server trusting the sliders, letting heat < 75, chill > 92 or a
         # spread under 5 through -- or still using the old heat-above-chill rule.
         r = client.post("/api/pool/setpoints", json={"heat_set": heat, "chill_set": chill})
         assert r.status_code == 409, r.text
         assert not backend.calls
 
-    @pytest.mark.parametrize("heat,chill", [(82, 87), (87, 92)])
+    @pytest.mark.parametrize("heat,chill", [(75, 80), (87, 92)])
     def test_accepts_extremes(self, client, backend, heat, chill):
         # Bug: off-by-one at the exact limits (5 degree spread at floor and ceiling).
         r = client.post("/api/pool/setpoints", json={"heat_set": heat, "chill_set": chill})
@@ -107,7 +107,7 @@ class TestPoolSetpoints:
         # Bug: sliders offered values the server then rejects (ranges not derived
         # from the same limits as the rules).
         p = client.get("/api/state").json()["pool"]
-        assert (p["heat_min"], p["heat_max"], p["chill_min"], p["chill_max"]) == (82, 87, 87, 92)
+        assert (p["heat_min"], p["heat_max"], p["chill_min"], p["chill_max"]) == (75, 87, 80, 92)
 
     def test_chill_required_when_supported(self, client, backend):
         # Bug: heat-only request silently leaving chill where it violates the spread.
@@ -116,34 +116,36 @@ class TestPoolSetpoints:
 
     def test_heat_only_when_no_chiller(self, client, backend):
         # Bug: controllers without a chiller unable to set the heat set point at all,
-        # or the 82 floor not applying to them.
+        # or the 75 floor not applying to them.
         backend.state.pool_chill_set = None
         client.app.state.svc.snap.pool_chill_set = None
         r = client.post("/api/pool/setpoints", json={"heat_set": 90})
         assert r.status_code == 200
         assert r.json()["pool"]["chill_supported"] is False
-        assert client.post("/api/pool/setpoints", json={"heat_set": 81}).status_code == 409
+        assert client.post("/api/pool/setpoints", json={"heat_set": 74}).status_code == 409
 
 
 class TestSpilloverWaterFeatures:
     def test_spillover_blocked_while_water_features_on(self, client, backend):
         # Bug: both running at once (the UI greys it out, the server must refuse too).
-        backend.state.water_features = True
-        r = client.post("/api/pool/spillover", json={"on": True})
-        assert r.status_code == 409
-        assert not switch_calls(backend)
+        backend.home["cover_pool"] = "0"  # so only the conflict can refuse it
+        backend.extra["aux_3"] = True
+        r = client.post("/api/toggle", json={"id": "spillover", "on": True})
+        assert r.status_code == 409 and "Wtr Feature" in r.json()["detail"]
+        assert not backend.calls
 
     def test_water_features_blocked_while_spillover_on(self, client, backend):
-        backend.state.spillover = True
-        r = client.post("/api/pool/water_features", json={"on": True})
-        assert r.status_code == 409
-        assert not switch_calls(backend)
+        backend.home["cover_pool"] = "0"
+        backend.extra["onetouch_1"] = True
+        r = client.post("/api/toggle", json={"id": "water_features", "on": True})
+        assert r.status_code == 409 and "Spillover" in r.json()["detail"]
+        assert not backend.calls
 
     def test_turning_off_is_always_allowed(self, client, backend):
         # Bug: the mutual-exclusion check also blocking the way out of the bad state.
-        backend.state.spillover = backend.state.water_features = True
-        assert client.post("/api/pool/spillover", json={"on": False}).status_code == 200
-        assert client.post("/api/pool/water_features", json={"on": False}).status_code == 200
+        backend.extra["onetouch_1"] = backend.extra["aux_3"] = True
+        assert client.post("/api/toggle", json={"id": "spillover", "on": False}).status_code == 200
+        assert client.post("/api/toggle", json={"id": "water_features", "on": False}).status_code == 200
 
 
 class TestLight:
@@ -183,23 +185,7 @@ def test_controller_down_is_reported_not_crashing():
         r = c.get("/api/state")
         assert r.status_code == 200
         assert r.json()["connected"] is False
-        assert c.post("/api/spa/bubbles", json={"on": True}).status_code == 502
-
-
-@pytest.mark.parametrize(
-    "env",
-    [{"POOL_MIN_SPREAD": "-3"}, {"POOL_HEAT_MIN": "95"}, {"POOL_MIN_SPREAD": "20"}, {"SPA_MIN": "110"}],
-    ids=["negative-spread", "heat-min-above-max", "spread-too-wide", "spa-inverted"],
-)
-def test_contradictory_limits_refuse_to_start(monkeypatch, env):
-    # Bug: inverted limits silently advertised impossible slider ranges (every set
-    # point rejected), and a negative spread let chill go below heat.
-    from app.main import limits_from_env
-
-    for k, v in env.items():
-        monkeypatch.setenv(k, v)
-    with pytest.raises(SystemExit):
-        limits_from_env()
+        assert c.post("/api/light", json={"on": True}).status_code == 502
 
 
 class TestViewerDrivenPolling:
@@ -301,7 +287,7 @@ def test_page_poll_never_queues_behind_a_waiting_command():
 
     async def go():
         await svc._lock.acquire()           # someone (e.g. a poll) holds the lock
-        cmd = asyncio.create_task(svc.set_bubbles(True))
+        cmd = asyncio.create_task(svc.set_light(True))
         await asyncio.sleep(0)              # the command is now queued on the lock
         svc._lock.release()                 # hand-over instant: unlocked, waiter pending
         t0 = _time.perf_counter()

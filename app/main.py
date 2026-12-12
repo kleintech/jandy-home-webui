@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import logging
 import os
+import re
+from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -14,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 from . import advanced, config_store, owner_auth, weather
 from .backends.base import Backend, BackendError
-from .service import Limits, PoolService, RuleError, SequenceError, UnknownToggle
+from .service import PoolService, RuleError, SequenceError, UnknownToggle
 
 STATIC = Path(__file__).parent / "static"
 log = logging.getLogger(__name__)
@@ -58,40 +60,25 @@ def make_backend() -> Backend:
     if kind == "mock":
         from .backends.mock import MockBackend
 
-        return MockBackend(latency=float(os.environ.get("MOCK_LATENCY", "0")))
+        return MockBackend(latency=float(os.environ.get("MOCK_LATENCY", "0")),
+                           pool=os.environ.get("MOCK_POOL") or "full")
     from .backends.iaqualink import IAqualinkBackend
 
     return IAqualinkBackend.from_env()
 
 
-def limits_from_env() -> Limits:
-    def i(name: str, default: int) -> int:
-        return int(os.environ.get(name, default))
+# Settings that used to be environment variables. They live in the page's Settings now.
+REMOVED_ENV = re.compile(r"SPA_(MIN|MAX)|POOL_(HEAT_MIN|HEAT_MAX|HIGH_HEAT_MAX|CHILL_MAX|MIN_SPREAD|COVER_HINT)"
+                         r"|WEATHER_(ZIP|COUNTRY|LAT|LON|LABEL|TZ)|JANDY_[A-Z_]+_DEVICE")
 
-    d = Limits()
-    lim = Limits(
-        spa_min=i("SPA_MIN", d.spa_min),
-        spa_max=i("SPA_MAX", d.spa_max),
-        pool_heat_min=i("POOL_HEAT_MIN", d.pool_heat_min),
-        pool_heat_max=i("POOL_HEAT_MAX", d.pool_heat_max),
-        pool_chill_max=i("POOL_CHILL_MAX", d.pool_chill_max),
-        min_spread=i("POOL_MIN_SPREAD", d.min_spread),
-        # Unset: the default, but never below POOL_HEAT_MAX (older setups).
-        pool_high_heat_max=i("POOL_HIGH_HEAT_MAX",
-                             max(d.pool_high_heat_max, i("POOL_HEAT_MAX", d.pool_heat_max))),
-    )
-    # Fail fast: inverted limits would make every set point request fail, and a
-    # negative spread would let chill drop below heat. (Saved settings, when there
-    # are any, replace these; they are checked by the same rules on save.)
-    problems = config_store.limit_problems(lim, {
-        "spa_min": "SPA_MIN", "spa_max": "SPA_MAX", "pool_heat_min": "POOL_HEAT_MIN",
-        "pool_heat_max": "POOL_HEAT_MAX", "pool_chill_max": "POOL_CHILL_MAX",
-        "min_spread": "POOL_MIN_SPREAD", "pool_high_heat_max": "POOL_HIGH_HEAT_MAX"})
-    if not config_store.PANEL_MIN <= lim.pool_high_heat_max <= config_store.PANEL_MAX:
-        problems.append(f"POOL_HIGH_HEAT_MAX outside {config_store.PANEL_MIN}..{config_store.PANEL_MAX}")
-    if problems:
-        raise SystemExit("invalid limits: " + "; ".join(problems))
-    return lim
+
+def warn_removed_env(environ: Mapping[str, str] = os.environ) -> list[str]:
+    """Say so when a variable that no longer does anything is still set: an old limit
+    silently ignored is the kind of surprise nobody notices until the water is hot."""
+    found = sorted(k for k, v in environ.items() if v and REMOVED_ENV.fullmatch(k))
+    if found:
+        log.warning("ignoring %s: these moved to Settings in the page", ", ".join(found))
+    return found
 
 
 def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate | None = None) -> FastAPI:
@@ -99,12 +86,12 @@ def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate |
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        limits = None if service else limits_from_env()
+        if service is None:
+            warn_removed_env()
         svc = service or PoolService(
-            make_backend(), limits, float(os.environ.get("POLL_SECONDS", "15")),
-            config=config_store.ConfigStore.from_env(limits),
+            make_backend(), poll_seconds=float(os.environ.get("POLL_SECONDS", "15")),
+            config=config_store.ConfigStore.from_env(),
             idle_seconds=float(os.environ.get("IDLE_SECONDS", "60")),
-            cover_hint=os.environ.get("POOL_COVER_HINT", "1").strip().lower() not in ("0", "false", "no", "off"),
         )
         app.state.svc = svc
         await svc.start()
@@ -156,21 +143,9 @@ def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate |
     async def spa_setpoint(body: SpaSet):
         return await call(svc().set_spa_setpoint(body.set_temp))
 
-    @app.post("/api/spa/bubbles")
-    async def bubbles(body: OnOff):
-        return await call(svc().set_bubbles(body.on))
-
     @app.post("/api/pool/setpoints")
     async def pool_setpoints(body: PoolSet):
         return await call(svc().set_pool_setpoints(body.heat_set, body.chill_set))
-
-    @app.post("/api/pool/spillover")
-    async def spillover(body: OnOff):
-        return await call(svc().set_spillover(body.on))
-
-    @app.post("/api/pool/water_features")
-    async def water_features(body: OnOff):
-        return await call(svc().set_water_features(body.on))
 
     @app.post("/api/temp_control")
     async def temp_control(body: TempControl):
@@ -216,7 +191,9 @@ def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate |
         if version != current.version:
             raise HTTPException(409, config_store.STALE_DETAIL)
         try:
-            cfg = config_store.check_document(config_store.parse(body))
+            cfg = config_store.parse(body)
+            cfg = config_store.check_document(
+                cfg, chill=s.detected.chill, two_heaters=s.detected.heat_pump and cfg.equipment.heater)
             s.check_config_devices(cfg)
         except config_store.ConfigInvalid as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -226,6 +203,7 @@ def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate |
             raise HTTPException(409, str(exc)) from exc
         except config_store.StorageUnavailable as exc:
             raise HTTPException(503, str(exc)) from exc
+        s.config_changed()
         log.info("settings saved (version %d) by owner from %s", saved.version, gate.client_id(request))
         return {**config_store.public(saved), "warnings": s.toggle_warnings(saved)}
 
@@ -236,6 +214,7 @@ def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate |
             s.config.reset()
         except config_store.StorageUnavailable as exc:
             raise HTTPException(503, str(exc)) from exc
+        s.config_changed()
         log.info("settings reset to defaults by owner from %s", gate.client_id(request))
         return config_store.public(s.app_config())
 

@@ -343,19 +343,21 @@ def test_short_owner_secret_is_ignored(monkeypatch, caplog):
 
 # ---- guest view of the settings -------------------------------------------------------
 
-def _weather_client(gate):
-    from app.config_store import ConfigStore, Limits
-    store = ConfigStore(None, Limits(), weather={"zip": "12345", "country": "us", "lat": 40.1,
-                                                 "lon": -75.2, "label": "Home"})
+def _weather_client(gate, tmp_path):
+    from app.config_store import ConfigStore, Detected, WeatherDoc
+    store = ConfigStore(tmp_path / "weather.json")
+    cfg = store.current(Detected()).model_copy(deep=True)
+    cfg.weather = WeatherDoc(zip="12345", country="us", lat=40.1, lon=-75.2, label="Home")
+    store.save(cfg, 0)
     c = TestClient(create_app(PoolService(MockBackend(), poll_seconds=3600, config=store), gate))
     c.__enter__()
     return c
 
 
-def test_guests_get_only_the_weather_label(gate):
+def test_guests_get_only_the_weather_label(gate, tmp_path):
     # Bug: GET /api/config (public) handing every guest the house's zip code and
     # coordinates.
-    c = _weather_client(gate)
+    c = _weather_client(gate, tmp_path)
     try:
         assert c.get("/api/config").json()["weather"] == {"label": "Home"}
         unlock(c)
@@ -365,28 +367,24 @@ def test_guests_get_only_the_weather_label(gate):
         c.__exit__(None, None, None)
 
 
-def test_owner_save_and_reset_answers_carry_the_full_weather_location(gate):
-    # Bug: PUT /api/config or POST /api/config/reset answering with the guest
-    # (redacted) copy; the page adopts that answer as its draft, so the next Save
+def test_owner_save_answer_carries_the_full_weather_location(gate, tmp_path):
+    # Bug: PUT /api/config answering with the guest (redacted) copy; the page adopts that answer as its draft, so the next Save
     # would drop the zip and coordinates.
-    c = _weather_client(gate)
+    c = _weather_client(gate, tmp_path)
     try:
         unlock(c)
         doc = c.get("/api/config").json()
         saved = c.put("/api/config", json=doc).json()
         assert saved["weather"]["zip"] == "12345" and saved["weather"]["lat"] == 40.1
         assert "redacted" not in saved
-        reset = c.post("/api/config/reset", json={}).json()
-        assert reset["weather"]["zip"] == "12345" and reset["weather"]["lon"] == -75.2
-        assert "redacted" not in reset
     finally:
         c.__exit__(None, None, None)
 
 
-def test_guest_copy_of_the_settings_cant_be_saved_back(gate):
+def test_guest_copy_of_the_settings_cant_be_saved_back(gate, tmp_path):
     # Bug: a page that loaded the redacted (guest) settings, then unlocked and saved,
     # silently wiped the weather location.
-    c = _weather_client(gate)
+    c = _weather_client(gate, tmp_path)
     try:
         guest_doc = c.get("/api/config").json()
         unlock(c)

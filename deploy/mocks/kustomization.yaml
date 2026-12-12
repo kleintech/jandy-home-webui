@@ -1,0 +1,11 @@
+# Four pretend pools side by side, one per MOCK_POOL kind, for trying setup on pools you
+# don't have: https://pool-dev-<kind>.lab.kleincogroup.com. Built on deploy/dev, so never the
+# live panel and nothing kept after a pod is replaced. See docs/kubernetes.md.
+#   kubectl kustomize deploy/mocks | sed "s/:dev-image-tag/:$(git rev-parse HEAD)/" | kubectl -n dev-jandy-home-webui apply -f -
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - full
+  - combo
+  - pool-only
+  - heat-pump

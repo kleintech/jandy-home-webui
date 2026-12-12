@@ -1,0 +1,14 @@
+/* Pool & Spa: first-run setup (setup.js). Colours and controls come from app.css,
+   settings.css and owner.css. */
+.setup-card .btn-primary { margin-top: 10px; }
+.setup-count { margin: 0 2px 4px; }
+.setup-q { margin: 14px 0; padding: 0; border: 0; }
+.setup-q-title { padding: 0; font-size: 17px; font-weight: 700; }
+.setup-q .note { margin: 2px 0 8px; }
+.setup-pick { font-weight: 600; }
+.setup-more { margin-top: 14px; }
+.setup-more summary { min-height: 44px; padding: 10px 2px; font-weight: 600; cursor: pointer; }
+.setup-more summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+/* Back and Next stay in reach however long the step is. */
+.setup-dlg .set-actions { position: sticky; bottom: 0; z-index: 1; margin-top: 16px; }
+#setup-body { min-height: 45vh; }
