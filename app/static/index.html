@@ -302,6 +302,17 @@
     </div>
   </dialog>
 
+  <!-- Opening the page turned Maintain off because the air is too cold (app.js). -->
+  <dialog id="cold-dlg" class="confirm-dlg" role="alertdialog" aria-labelledby="cold-h" aria-describedby="cold-body">
+    <div class="confirm-inner">
+      <h2 id="cold-h" class="confirm-h">Maintain turned off</h2>
+      <p id="cold-body" class="confirm-body">Ambient air temp has dropped too low to maintain pool temp. Select high heat to maintain temperature.</p>
+      <form method="dialog" class="confirm-actions">
+        <button class="btn-primary" autofocus>OK</button>
+      </form>
+    </div>
+  </dialog>
+
   <!-- The printed sign. Hidden on screen; settings.js fills it and app.css's
        print rules show only it while a "Print sign" is in progress. -->
   <section id="print-sign" class="print-sign" aria-hidden="true">

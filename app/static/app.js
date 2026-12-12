@@ -47,6 +47,7 @@
     colorBtn: $('light-color'),
     colorSwatch: $('light-swatch'),
     sheet: $('color-sheet'),
+    coldDlg: $('cold-dlg'),
     sheetClose: $('color-close'),
     chips: $('chips'),
     functionCard: $('function-card'),
@@ -259,8 +260,10 @@
       Object.defineProperty(s, 'fetchedAt', { value: startedAt, enumerable: false });
       reachable = true;
       fetchFailures = 0;
-      if (startEpoch === epoch) applyState(s);  // else a POST raced us; its response wins
-      else render();
+      if (startEpoch === epoch) {
+        applyState(s);
+        checkCold();
+      } else render();   // a POST raced us; its response wins
     } catch (_) {
       fetchFailures += 1;
       if (fetchFailures >= FAILS_BEFORE_OFFLINE || !state) reachable = false;
@@ -278,9 +281,43 @@
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { clearTimeout(pollTimer); pollTimer = null; }
-    else poll();
+    else { coldCheckDue = true; poll(); }
   });
-  window.addEventListener('pageshow', (e) => { if (e.persisted) poll(); });
+  window.addEventListener('pageshow', (e) => { if (e.persisted) { coldCheckDue = true; poll(); } });
+
+  // ---------- Maintain while it's too cold ----------
+  // Once each time the page is opened (loaded, or brought back to the front): if
+  // Maintain is on but the air is now too cold for it, have the server turn it off
+  // and say so. The server checks again itself.
+  let coldCheckDue = true;
+
+  async function checkCold() {
+    const g = groups.temp;
+    if (!coldCheckDue || document.hidden || !controlsEnabled() || state.busy || isPending('mode') || isPending('temp')) return;
+    coldCheckDue = false;
+    const tc = state.temp_control;
+    if (!tc || tc.setting !== 'maintain' || tc.maintain_blocked !== 'air' || num(state.air_temp) === null) return;
+    g.inflight = true;      // a tap on Temp Control meanwhile waits its turn
+    epoch += 1;
+    render();
+    try {
+      const s = await api('POST', '/api/temp_control/stop_cold_maintain', {}, POST_TIMEOUT_MS);
+      g.inflight = false;
+      epoch += 1;
+      applyState(s);
+      if (s.maintain_stopped && !g.dirty) {
+        if (typeof el.coldDlg.showModal === 'function') el.coldDlg.showModal();
+        else el.coldDlg.setAttribute('open', '');   // very old browsers: shown inline
+      }
+    } catch (e) {
+      g.inflight = false;
+      epoch += 1;
+      toast(`Couldn't turn Maintain off (too cold): ${e.message}`);
+      render();
+      poll();
+    }
+    if (g.dirty) flush('temp');
+  }
 
   // ---------- mutations ----------
   const groups = {

@@ -587,6 +587,25 @@ class PoolService:
 
         return await self._run(action)
 
+    async def stop_cold_maintain(self) -> dict[str, Any]:
+        """Maintain is on but the air has dropped below its minimum: turn the heat
+        pump off. The page asks for this when it is opened; everything is decided here
+        from a fresh reading, so any other time it switches nothing. Returns the state
+        plus `maintain_stopped`: whether this call turned it off."""
+        stopped = False
+
+        async def action() -> None:
+            nonlocal stopped
+            air = self._air_f()
+            # No air reading blocks picking Maintain, but is no reason to stop it.
+            if self.temp_control_setting() != "maintain" or air is None or air >= MAINTAIN_MIN_AIR_F:
+                return
+            await self._ensure_key(HEATPUMP_KEY, False)
+            stopped = True
+            log.info("Maintain turned off: the air is %.0f°F, below %d°F", air, MAINTAIN_MIN_AIR_F)
+
+        return {**await self._run(action), "maintain_stopped": stopped}
+
     # ---- state ---------------------------------------------------------------------
 
     def state(self) -> dict[str, Any]:

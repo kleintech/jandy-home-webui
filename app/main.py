@@ -169,6 +169,11 @@ def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate |
     async def temp_control(body: TempControl):
         return await call(svc().set_temp_control(body.setting))
 
+    # Takes no input, so nothing else would stop another site's form from posting it.
+    @app.post("/api/temp_control/stop_cold_maintain", dependencies=[Depends(owner_auth.same_origin)])
+    async def stop_cold_maintain():
+        return await call(svc().stop_cold_maintain())
+
     @app.post("/api/toggle")
     async def toggle(body: ToggleReq):
         return await call(svc().set_toggle(body.id, body.on))

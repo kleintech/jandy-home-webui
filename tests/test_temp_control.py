@@ -376,3 +376,69 @@ class TestCover:
         backend.home["cover_pool"] = "1"
         with make_client(backend, tmp_path, cover_hint=False) as c:
             assert c.post("/api/toggle", json={"id": "spillover", "on": True}).status_code == 200
+
+
+class TestColdMaintain:
+    """Opening the page while Maintain runs in air that's now too cold for it."""
+
+    URL = "/api/temp_control/stop_cold_maintain"
+
+    def stop(self, client):
+        r = client.post(self.URL, json={})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def test_turns_the_heat_pump_off(self, client, backend):
+        # Bug: the page says Maintain was turned off while the heat pump keeps running.
+        backend.state.air_temp = 59
+        s = self.stop(client)
+        assert s["maintain_stopped"] is True
+        assert s["temp_control"]["setting"] == "off"
+        assert backend.extra["heatpump"] is False
+        assert heat_calls(backend) == [("heatpump", False)]
+
+    def test_second_page_gets_no_message(self, client, backend):
+        # Bug: a second phone's request toggles the heat pump back on, or is told it
+        # turned something off when it didn't.
+        backend.state.air_temp = 59
+        self.stop(client)
+        assert self.stop(client)["maintain_stopped"] is False
+        assert heat_calls(backend) == [("heatpump", False)]
+
+    @pytest.mark.parametrize("air,unit", [(60, "F"), (78, "F"), (16, "C"), (None, "F")])
+    def test_left_alone_when_not_too_cold(self, client, backend, air, unit):
+        # Bug: off at exactly the minimum, a Celsius 16 (61F) read as 16F, or a missing
+        # air reading treated as cold: a healthy pool loses its heat.
+        backend.state.air_temp, backend.state.unit = air, unit
+        assert self.stop(client)["maintain_stopped"] is False
+        assert heat_calls(backend) == []
+
+    @pytest.mark.parametrize("on", ["pool_heater", "spa_mode"])
+    def test_only_stops_maintain(self, client, backend, on):
+        # Bug: cold air cancels High Heat (the very thing the message recommends), or
+        # switches pool equipment while the hot tub is running.
+        backend.state.air_temp = 40
+        setattr(backend.state, on, True)
+        assert self.stop(client)["maintain_stopped"] is False
+        assert heat_calls(backend) == []
+
+    def test_decides_from_a_fresh_reading(self, client, backend):
+        # Bug: the server trusts the last poll (cold) after the air has warmed up.
+        backend.state.air_temp = 50
+        assert tc(client)["maintain_blocked"] == "air"
+        backend.state.air_temp = 65
+        assert self.stop(client)["maintain_stopped"] is False
+
+    def test_just_reading_the_state_switches_nothing(self, client, backend):
+        # Bug: the rule moves into GET /api/state, so any monitor or link preview
+        # turns off pool equipment.
+        backend.state.air_temp = 40
+        assert tc(client)["setting"] == "maintain"
+        assert heat_calls(backend) == []
+
+    def test_refused_from_another_site(self, client, backend):
+        # Bug: no body to validate, so a plain form on any web page could post it.
+        backend.state.air_temp = 40
+        assert client.post(self.URL, json={}, headers={"Origin": "http://evil.example"}).status_code == 403
+        assert client.post(self.URL, content="", headers={"content-type": "text/plain"}).status_code == 415
+        assert heat_calls(backend) == []
