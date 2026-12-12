@@ -15,15 +15,20 @@ patches:
       - op: replace
         path: /data/JANDY_BACKEND
         value: mock
-  # Belt and braces: never load credentials in dev (drop the Secret reference), and pin
-  # the backend with an explicit env entry, which beats anything from envFrom.
+  # Belt and braces: never load the iAqualink credentials in dev (the Secret reference is
+  # replaced by `pool-dev-owner`, which holds only a dev OWNER_PIN and OWNER_SECRET), and
+  # pin the backend with an explicit env entry, which beats anything from envFrom.
+  # Optional; without it the owner features (and the Simulator) are read-only:
+  #   kubectl -n dev-jandy-home-webui create secret generic pool-dev-owner \
+  #     --from-literal=OWNER_PIN=<6-12 digits> --from-literal=OWNER_SECRET=$(openssl rand -hex 32)
   - target: {kind: Deployment, name: pool}
     patch: |
       - op: test
         path: /spec/template/spec/containers/0/envFrom/1/secretRef/name
         value: iaqualink-credentials
-      - op: remove
+      - op: replace
         path: /spec/template/spec/containers/0/envFrom/1
+        value: {secretRef: {name: pool-dev-owner, optional: true}}
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value: {name: JANDY_BACKEND, value: mock}

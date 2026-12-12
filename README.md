@@ -72,7 +72,9 @@ cp .env.example .env
    ```
 
    Open `http://<that-machine's-IP>:8080` on your phone. Everything works against a
-   pretend pool.
+   pretend pool. Settings also has a **Simulator** section that opens, part-opens or
+   closes the pretend pool cover and sets the air temperature (`POST /api/simulator`,
+   mock only; a restart puts them back). Changing it needs an `OWNER_PIN`.
 
 2. **Connect it to your pool.** Put your iAqualink login in `.env` (no quotes needed) and
    set `JANDY_BACKEND=iaqualink`. Then list what your panel has:
@@ -468,9 +470,11 @@ kubectl -n pool rollout restart deploy/pool
   there anyway because `local-path` creates its directories mode 0777. On another
   provisioner, check that the pod can write `/data` (Save says "Settings storage isn't
   available" if not). The PVC is annotated so Argo CD never prunes or deletes it.
-- **`deploy/dev/` is an overlay that always runs the mock backend.** It drops the Secret
-  and forces `JANDY_BACKEND=mock`, so you can try changes without touching the pool:
+- **`deploy/dev/` is an overlay that always runs the mock backend.** It never loads the
+  iAqualink Secret and forces `JANDY_BACKEND=mock`, so you can try changes without touching the pool:
   `kubectl kustomize deploy/dev | sed "s/:dev-image-tag/:<tag>/" | kubectl -n <dev-ns> apply -f -`
+  For the owner features there (and the Simulator), create a `pool-dev-owner` Secret with
+  its own `OWNER_PIN` and `OWNER_SECRET`.
 
 ## Security notes
 

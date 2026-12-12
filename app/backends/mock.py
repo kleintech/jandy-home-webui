@@ -55,6 +55,10 @@ DEVICES = [  # key, label, kind
 ]
 SETPOINT_RANGE = {"min": 34, "max": 104}
 
+# The Settings "Simulator": positions as `cover_pool` codes. "2" stands in for partly
+# open; the code a real panel sends then hasn't been seen yet (equipment.pool_cover).
+SIM_COVER = {"open": "0", "partially_open": "2", "closed": "1"}
+
 
 class MockBackend:
     def __init__(self, latency: float = 0.0) -> None:
@@ -117,6 +121,18 @@ class MockBackend:
                                       aux_on=aux_on, scenes_on=["Spillover"] if s.spillover else []),
             advanced=self._advanced(),
         )
+
+    # ---- simulator (only this backend has one) ---------------------------------------
+
+    def simulator(self) -> dict:
+        """The pretend panel's cover and air temperature, as last set."""
+        return {"cover": equipment.pool_cover(self.home), "air_temp": self.state.air_temp}
+
+    def simulate(self, *, cover: str | None = None, air_temp: int | None = None) -> None:
+        if cover is not None:
+            self.home["cover_pool"] = SIM_COVER[cover]
+        if air_temp is not None:
+            self.state.air_temp = air_temp
 
     # ---- owner "Advanced" controls ---------------------------------------------------
 

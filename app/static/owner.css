@@ -168,6 +168,9 @@
 .adv-field select:focus-visible, .set-body select:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
 .adv-field select:disabled, .set-body select:disabled { opacity: .55; }
 .adv-seg .seg { min-height: 48px; }
+.sim-cover .seg { font-size: 15px; padding: 0 4px; }
+@media (max-width: 359px) { .sim-cover .seg { font-size: 12px; padding: 0 2px; } }
+#set-sim[hidden] + .set-sec { margin-top: 0; }   /* real pool: as if it weren't there */
 .adv-seg .seg.pending { animation: pulse 1s ease-in-out infinite; }
 .adv-rows { margin-bottom: 6px; }
 
