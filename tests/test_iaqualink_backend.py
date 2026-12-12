@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from iaqualink.client import AqualinkClient
 from iaqualink.system import AqualinkSystem
 
-from app.backends.iaqualink import DeviceMap, IAqualinkBackend
+from app.backends.iaqualink import IAqualinkBackend
 from app.main import create_app
 from app.service import PoolService
 
@@ -44,10 +44,20 @@ class FakeCloud(AqualinkClient):
                 x["pool_chill_set_point"] = "90"
             if "heatpump_info" in x:
                 x["heatpump_info"].update(isChillAvailable=chill, heatpumptype="2-wired", heatpumpstatus="enabled")
+        self.label("aux_2", "Air Blower")
+        self.label("aux_4", "Wtr Feature")
         self.sent: list[tuple[str, dict]] = []
 
     def _home(self, key):
         return next(x for x in self.home["home_screen"] if key in x)
+
+    def label(self, key, label):
+        entry = next(x for x in self.devs["devices_screen"] if key in x)[key]
+        next(a for a in entry if "label" in a)["label"] = label
+
+    def label_scene(self, key, label):
+        entry = next(x for x in self.otc["onetouch_screen"] if key in x)[key]
+        next(a for a in entry if "label" in a)["label"] = label
 
     def _aux(self, key):
         entry = next(x for x in self.devs["devices_screen"] if key in x)[key]
@@ -88,8 +98,8 @@ class FakeCloud(AqualinkClient):
         return httpx.Response(200, json=copy.deepcopy(body), request=httpx.Request(method, url))
 
 
-async def make_backend(cloud: FakeCloud, **mapping) -> IAqualinkBackend:
-    b = IAqualinkBackend("u", "p", DeviceMap(**mapping))
+async def make_backend(cloud: FakeCloud) -> IAqualinkBackend:
+    b = IAqualinkBackend("u", "p")
     b.client = cloud
     b.system = AqualinkSystem.from_data(cloud, {"device_type": "iaqua", "serial_number": "SN1", "name": "Pool"})
     b._watch_parses(b.system)
@@ -124,8 +134,8 @@ def test_state_maps_fixture_devices(client):
     assert s["pool"]["current_temp"] == 89 and s["pool"]["heat_set"] == 84
     assert s["pool"]["chill_set"] == 90 and s["pool"]["chill_supported"] is True
     assert s["air_temp"] == 93
-    # The fixture has no "Spillover" device.
-    assert s["pool"]["spillover_available"] is False
+    # The fixture has no "Spillover" device, so guests aren't offered one.
+    assert [t["id"] for t in s["toggles"]] == ["bubbles", "water_features"]
 
 
 def test_spa_mode_with_pump_running_only_toggles_spa_and_heater(client, cloud):
@@ -153,16 +163,17 @@ def test_back_to_pool_mode(client, cloud):
 
 def test_bubbles_is_aux_2(client, cloud):
     # Bug: bubbles driving some other relay.
-    r = client.post("/api/spa/bubbles", json={"on": True})
+    cloud._home("spa_pump")["spa_pump"] = "1"  # the blower only works with the hot tub on
+    r = client.post("/api/toggle", json={"id": "bubbles", "on": True})
     assert commands(cloud) == ["set_aux_2"]
-    assert r.json()["spa"]["bubbles"] is True
+    assert {t["id"]: t["on"] for t in r.json()["toggles"]}["bubbles"] is True
 
 
-def test_water_features_found_by_label_aux_v1(client, cloud):
-    # Bug: "Aux V1" assumed to be a key; in this panel it is aux_4.
-    r = client.post("/api/pool/water_features", json={"on": True})
+def test_water_features_found_by_label(client, cloud):
+    # Bug: the toggle wired to a fixed relay instead of the one the owner named.
+    r = client.post("/api/toggle", json={"id": "water_features", "on": True})
     assert commands(cloud) == ["set_aux_4"]
-    assert r.json()["pool"]["water_features"] is True
+    assert {t["id"]: t["on"] for t in r.json()["toggles"]}["water_features"] is True
 
 
 def test_chill_write_uses_hpm_command_not_set_temps(client, cloud):
@@ -181,10 +192,11 @@ def test_spillover_by_onetouch_label(cloud):
     # Bug: spillover implemented as a OneTouch scene on the panel can't be found.
     import asyncio
 
-    backend = asyncio.run(make_backend(cloud, spillover="Water Falls"))
+    cloud.label_scene("onetouch_6", "Spill Over")
+    backend = asyncio.run(make_backend(cloud))
     with TestClient(create_app(PoolService(backend, poll_seconds=3600))) as c:
         cloud.sent.clear()
-        c.post("/api/pool/spillover", json={"on": True})
+        c.post("/api/toggle", json={"id": "spillover", "on": True})
     assert commands(cloud) == ["set_onetouch_6"]
 
 
@@ -206,8 +218,8 @@ from app.backends.base import BackendError  # noqa: E402
 from app.service import RuleError  # noqa: E402
 
 
-async def svc_for(cloud, **mapping):
-    b = await make_backend(cloud, **mapping)
+async def svc_for(cloud):
+    b = await make_backend(cloud)
     s = PoolService(b, poll_seconds=3600, stale_retry_seconds=0)
     await s._refresh()
     cloud.sent.clear()
@@ -237,11 +249,12 @@ def test_nan_device_state_cannot_let_spillover_and_water_features_both_on():
     # (on at the panel) looked off and spillover was switched on alongside it.
     async def go():
         c = FakeCloud()
-        s = await svc_for(c, spillover="Aux V2")
+        c.label("aux_5", "Spillover")
+        s = await svc_for(c)
         c._aux("aux_4")["state"] = "1"
         c._aux("aux_6")["state"] = "NaN"
         with pytest.raises(BackendError):
-            await s.set_spillover(True)
+            await s.set_toggle("spillover", True)
         assert c._aux("aux_5")["state"] == "0"
     run(go())
 
@@ -344,6 +357,7 @@ def test_double_tap_with_lagging_cloud_does_not_undo_itself():
     # "on" request toggled it back off.
     async def go():
         c = FakeCloud()
+        c._home("spa_pump")["spa_pump"] = "1"  # the blower only works with the hot tub on
         s = await svc_for(c)
         stale = copy.deepcopy(c.devs)
         orig = c.send_request
@@ -356,7 +370,7 @@ def test_double_tap_with_lagging_cloud_does_not_undo_itself():
             return r
 
         c.send_request = laggy
-        await asyncio.gather(s.set_bubbles(True), s.set_bubbles(True))
+        await asyncio.gather(s.set_toggle("bubbles", True), s.set_toggle("bubbles", True))
         assert commands(c) == ["set_aux_2"]
         assert c._aux("aux_2")["state"] == "1"
     run(go())
@@ -396,6 +410,7 @@ def test_bad_password_backs_off_instead_of_logging_in_every_poll():
 def test_library_error_text_never_reaches_guests(client, cloud):
     # Bug: library exception text (URLs, session IDs, serials) echoed in the 502
     # body to anyone who taps a button.
+    cloud._home("spa_pump")["spa_pump"] = "1"  # the blower only works with the hot tub on
     orig = cloud.send_request
 
     async def leaky(url, method="get", **kw):
@@ -404,7 +419,7 @@ def test_library_error_text_never_reaches_guests(client, cloud):
         return await orig(url, method, **kw)
 
     cloud.send_request = leaky
-    r = client.post("/api/spa/bubbles", json={"on": True})
+    r = client.post("/api/toggle", json={"id": "bubbles", "on": True})
     assert r.status_code == 502
     assert "SECRET123" not in r.text and "SN1" not in r.text
 
@@ -441,7 +456,14 @@ def test_cycling_note_only_for_relay_color_lights(client):
                 a["type"] = "2"     # color light on a relay
             if "subtype" in a:
                 a["subtype"] = "4"  # Jandy LED WaterColors
-        s = await svc_for(c, light="aux_1")
-        return s.state()["light"]["cycles"]
+        s = await svc_for(c)
+        first = s.state()["light"]["cycles"]  # aux_1, the panel's first light
+        cfg = s.app_config().model_copy(deep=True)
+        cfg.equipment.light = "icl_zone_1"
+        s.config.save(cfg, cfg.version)
+        s.config_changed()
+        await s._refresh()
+        return first, s.state()["light"]["cycles"]
 
-    assert run(go()) is True
+    # Also: the owner's choice of light ignored until a restart.
+    assert run(go()) == (True, False)

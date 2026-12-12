@@ -1,26 +1,32 @@
 # Pool & Spa — a simple guest web UI for Jandy iAqualink
 
 A one-page, phone-sized web app for the people at your house who should be able to run
-the pool and spa without the iAqualink app or your account. They can:
+the pool without the iAqualink app or your account.
 
-- switch between **Pool** and **Hot Tub** mode
+<p>
+  <img src="docs/images/pool.png" width="200" alt="The page in pool mode: weather, Pool / Hot Tub mode, temperatures, light, Temp Control and two switches">
+  <img src="docs/images/hot-tub.png" width="200" alt="The same page with the hot tub on">
+  <img src="docs/images/pool-only.png" width="200" alt="A pool without a hot tub, heated by a heat pump only">
+  <img src="docs/images/setup-switches.png" width="200" alt="Setup: choosing which switches guests get">
+</p>
+
+It shows what your pool has and leaves out the rest. Guests can:
+
 - turn the **light** on and pick a color
-- choose how the water is heated with **Temp Control** (Off, Maintain or High Heat) and set
-  **temperatures**
-- use the **guest toggles** you set up (by default **Bubbles**, **Spillover** and **Water
-  Features**)
+- turn the **hot tub** on and off, on a pool with one (or the **spa**: you pick the word)
+- turn the **heat** on and off and set **temperatures**, on a pool with a heater or heat pump
+- use the **switches** you picked for them, such as bubbles, a waterfall or a spillover
 
-It also shows the water and air temperature and an optional 6-hour **weather** forecast,
-and can be added to a phone's home screen like an app. A **Settings** gear (top right) holds the owner's things: the app's
-**Settings** (what guests see, temperature limits, what Hot Tub On / Off does, the guest
-toggles, the weather location) and printable **QR codes**, PIN-protected **Advanced**
-controls for every device on the panel, and a read-only **Equipment status**.
+It also shows the water and air temperature and an optional 6-hour **weather** forecast, and
+can be added to a phone's home screen like an app. A **Settings** gear (top right) holds the
+owner's things: [Settings](#settings), PIN-protected [Advanced](#advanced) controls for every
+device on the panel, a read-only [Equipment status](#equipment-status), and printable
+[QR codes](#qr-codes--sign).
 
 It runs as one small container on your home network and talks to your pool through the
 iAqualink cloud, using [flz/iaqualink-py](https://github.com/flz/iaqualink-py) (the
-library Home Assistant uses). The server enforces house rules such as a spa cap
-(103 °F by default), pool set point ranges, and not turning on Spillover while Water Features
-runs or the pool is covered; they aren't just limits on the sliders.
+library Home Assistant uses). The server enforces your house rules, such as the highest hot
+tub temperature (103 °F unless you change it); they aren't just limits on the sliders.
 
 > **There is no built-in login for guests.** Anyone who can open the page can run your
 > pool. Only the owner parts (changing Settings, and the Advanced controls) need the
@@ -32,8 +38,9 @@ runs or the pool is covered; they aren't just limits on the sliders.
 
 - [What you need](#what-you-need)
 - [Quick start with Docker](#quick-start-with-docker)
-- [Map the controls to your panel](#map-the-controls-to-your-panel)
+- [Which setup do you have?](#which-setup-do-you-have)
 - [Configuration reference](#configuration-reference)
+  - [Upgrading from environment settings](#upgrading-from-environment-settings)
 - [What each control does](#what-each-control-does)
   - [Hot Tub On and Off](#hot-tub-on-and-off)
   - [Temp Control](#temp-control)
@@ -53,6 +60,7 @@ runs or the pool is covered; they aren't just limits on the sliders.
   - [HTTP API](#http-api)
 - [Troubleshooting](#troubleshooting)
 - [Credits](#credits)
+- [License](#license)
 
 ## What you need
 
@@ -63,8 +71,8 @@ runs or the pool is covered; they aren't just limits on the sliders.
   user for this, so you can revoke it on its own.
 - **Something on your home network that runs Docker**, such as a NAS, a Raspberry Pi
   4/5, a mini PC, or a Kubernetes cluster.
-- **A panel set to °F.** On a panel set to °C you must set the temperature limits in °C
-  yourself (see [Configuration](#configuration-reference)), and some things don't work: the
+- **A panel set to °F.** On a panel set to °C you must change the temperature limits to °C
+  in setup, and some things don't work: the
   server refuses set points below 32, and Settings can't save limits below 34.
 
 ## Quick start with Docker
@@ -75,139 +83,127 @@ cd jandy-home-webui
 cp .env.example .env
 ```
 
-1. **Try it without touching your pool.** In `.env`, set `JANDY_BACKEND=mock`, then run:
+In `.env`, set `OWNER_PIN` to 6-12 digits of your choice. It's what lets you, and not your
+guests, set up and change the app. Keep the values without quotes.
+
+1. **Try it without touching your pool.** Set `JANDY_BACKEND=mock`, then run:
 
    ```bash
    docker compose up -d --build
    ```
 
    Open `http://<that-machine's-IP>:8080` on your phone. Everything works against a
-   pretend pool. Its cover starts closed, so Spillover and Water Features start out
-   [locked](#pool-cover-lock). Settings → **Simulator** (mock only) opens, partly opens or
-   closes the cover and sets the air temperature (-20 to 120), so you can try the cover
-   lock and the 60°F rule for Maintain. Changes apply right away and a restart puts them
-   back. It needs the [owner PIN](#owner-pin), so set `OWNER_PIN` in `.env` first.
+   pretend pool; `MOCK_POOL` picks [which kind](#which-setup-do-you-have). Settings →
+   **Simulator** changes its air temperature and, if it has one, its cover. That pool starts
+   over when the app restarts, but the settings you save don't: run `docker compose down -v`,
+   which deletes them, before you connect your real pool.
 
-2. **Connect it to your pool.** Put your iAqualink login in `.env` (no quotes needed) and
-   set `JANDY_BACKEND=iaqualink`. Then list what your panel has:
-
-   ```bash
-   docker compose run --rm pool python -m app.discover
-   ```
-
-   This is read-only: it logs in, lists every device key, label and state, and never
-   sends a command. Use its output to [map the controls](#map-the-controls-to-your-panel),
-   then start the app:
+2. **Connect it to your pool.** Put your iAqualink login in `.env` and set
+   `JANDY_BACKEND=iaqualink`, then:
 
    ```bash
    docker compose up -d --build
    docker compose logs -f      # look for "using iAqualink system <name>"
    ```
 
-3. **Optional:** set `WEATHER_ZIP` (or `WEATHER_LAT` and `WEATHER_LON`) to turn on the
-   weather card, and give the machine a stable IP address or DNS name.
+3. **Set it up.** Open the page, tap **Set up this pool** and enter the owner PIN. It reads
+   what your panel has and asks about the rest: whether there's a heater, which circuits
+   guests may switch, the temperature limits, and a zip code for the weather. Nothing is
+   switched on your pool during setup. You can go through it again, or change any of it, in
+   [Settings](#settings).
+
+4. Give the machine a stable IP address or DNS name, and print a
+   [QR code](#qr-codes--sign) for your guests.
 
 To update later, run `git pull && docker compose up -d --build`.
 
-## Map the controls to your panel
+## Which setup do you have?
 
-Every panel is wired differently. Each control points at one device on your panel,
-given either as a **device key** (`aux_3`) or as the **label** you gave it in iAqualink
-(`Spillover`, matched case-insensitively).
+The app reads what it can from your panel. The one thing the panel can't be trusted on is
+whether a heater is really connected, so setup asks.
 
-| Control | Setting | Default | Typical value |
+| Your pool | What guests see | In setup | Pretend pool |
 |---|---|---|---|
-| Filter pump (turned on for spa) | `JANDY_FILTER_PUMP_DEVICE` | `pool_pump` | rarely changes |
-| Spa mode | `JANDY_SPA_MODE_DEVICE` | `spa_pump` | rarely changes |
-| Spa heat | `JANDY_SPA_HEATER_DEVICE` | `spa_heater` | rarely changes |
-| Pool heater (High Heat for the pool) | `JANDY_POOL_HEATER_DEVICE` | `pool_heater` | rarely changes |
-| Bubbles | `JANDY_BUBBLES_DEVICE` | `aux_2` | your blower / jets aux |
-| Water Features | `JANDY_WATER_FEATURES_DEVICE` | `Aux V1` | the aux for fountains or sheer descents |
-| Spillover | `JANDY_SPILLOVER_DEVICE` | `Spillover` | an aux or a OneTouch scene with that name |
-| Light | `JANDY_LIGHT_DEVICE` | first light found | the aux with your color light |
+| Pool only, no heat | Temperatures, light, your switches | "Does it have a heater?" **No** | `pool_only` |
+| Pool only, one heater (gas) | Adds Temp Control **Off / Heat** | Heater **Yes** | `pool_only` |
+| Pool only, heat pump | **Off / Heat**, or **Off / Maintain** if it can also chill | "Is there a heater besides the heat pump?" **No** | `heat_pump` |
+| Pool and spa, one heater | Adds a **Hot Tub** switch; **Off / Heat** in both | Heater **Yes**; pick your spillover and blower as switches | `combo` |
+| Pool and spa, heat pump and gas heater | **Off / Maintain / High Heat** for the pool, **Off / High Heat** for the hot tub | Heater **Yes** | `full` |
+| Pool and spa, heat pump only | **Off / Heat** (or Maintain) for the pool; in hot tub mode just the set temperature | Heater **No** | `full`, answering **No** |
 
-Here is example output from `python -m app.discover` on a real panel:
+Good to know:
 
-```
-aux_1   Pool Light    IaquaColorLightJL   '0' <- light
-aux_2   Air Blower    IaquaAuxSwitch      '0' <- switch
-aux_3   Spillover     IaquaAuxSwitch      '0' <- switch
-aux_4   Wtr Feature   IaquaAuxSwitch      '0' <- switch
-```
-
-On this panel the defaults find Bubbles (`aux_2`), Spillover (by its label) and the
-light. "Aux V1" had been renamed "Wtr Feature", so Water Features needs
-`JANDY_WATER_FEATURES_DEVICE=aux_4`.
-
-The heat pump has no variable: Temp Control always uses the panel's own `heatpump` device,
-and leaves out Maintain when there is none.
-
-When a configured device isn't found, the Spillover toggle is hidden and other controls
-return an error. The log then lists every key and label the panel reported.
-
-These variables are the **defaults**. Once the owner saves Settings in the page, the saved
-guest toggles and Hot Tub On / Off steps are used instead (see [Settings](#settings)), and
-the device pickers there list the panel's own devices, so you don't need `discover` for
-that.
+- **Only the pool and spa with heat pump, gas heater and cover has been run on a real
+  panel** (the author's). The others are tested against recorded and simulated panel
+  answers. Please open an issue if yours behaves differently.
+- **Pool only:** check the first set temperature you change against the iAqualink app. The
+  panel keeps the pool and spa set points as a pair, and which one a pool-only panel uses
+  hasn't been confirmed on real equipment.
+- **Pool and spa with only a heat pump:** the app leaves the heat pump alone while the hot
+  tub is on and lets the panel run it. If yours needs something switched on to heat the spa,
+  add it to the [Hot Tub On steps](#hot-tub-on-and-off).
+- **Switches** are suggested only when a circuit's name on the panel says what it is ("Air
+  Blower", "Spillover", "Waterfall", "Sheer Descents"). Give your circuits real names in the
+  iAqualink app first and setup is mostly done for you. Unnamed ones ("Aux3") can be picked
+  too.
+- **Panels with two separate bodies of water** (iAqualink's "dual" systems) are treated like
+  a pool and spa. That hasn't been tried.
 
 ## Configuration reference
 
-All settings are environment variables: in `.env` for Docker, or in a ConfigMap and
-Secret on Kubernetes.
+Where the app runs and how it signs in are environment variables, in `.env` for Docker or in a
+ConfigMap and Secret on Kubernetes. Everything about your pool is in the page's
+[Settings](#settings) instead.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `IAQUALINK_USERNAME`, `IAQUALINK_PASSWORD` | — | **Secret.** iAqualink login. Required unless `JANDY_BACKEND=mock`. |
-| `IAQUALINK_SERIAL` | first iaqua system | which system to use, if the account has several |
-| `JANDY_BACKEND` | `iaqualink` | `mock` runs an in-memory pretend pool |
-| `JANDY_*_DEVICE` | see above | which panel device each control drives |
-| `SPA_MIN` / `SPA_MAX` | `80` / `103` | spa set point range |
-| `POOL_HEAT_MIN` | `82` | lowest pool heat set point (the low set point) |
-| `POOL_CHILL_MAX` | `92` | highest pool chill set point (the high set point; heat pumps with chill only), except in High Heat |
-| `POOL_HIGH_HEAT_MAX` | `99` | highest pool heat set point while [Temp Control](#temp-control) is High Heat (gas heater). 34-104 and at least `POOL_HEAT_MAX`; when unset, it rises to `POOL_HEAT_MAX` if that is above 99. With a chiller it's also capped at 104 − spread |
-| `POOL_MIN_SPREAD` | `5` | chill always stays at least this far above heat (at least 1) |
-| `POOL_HEAT_MAX` | `92` | highest pool heat set point, except in High Heat. With a chiller, heat is also capped at chill max − spread |
-| `WEATHER_ZIP` | — | zip code for the weather card, looked up once at zippopotam.us |
-| `WEATHER_COUNTRY` | `us` | country code for `WEATHER_ZIP` (zippopotam.us supports about 60 countries) |
-| `WEATHER_LAT`, `WEATHER_LON` | — | coordinates to use instead of a zip (both are needed) |
-| `WEATHER_LABEL` | place name | text shown on the weather card |
-| `WEATHER_TZ` | `auto` | IANA timezone for forecast times. `auto` uses the location's timezone |
-| `POLL_SECONDS` | `15` | how often to poll iAqualink while someone has the page open |
-| `IDLE_SECONDS` | `60` | stop polling this long after the last page request |
-| `POOL_COVER_HINT` | `1` | `0` turns off the [pool cover lock](#pool-cover-lock) on Spillover and Water Features |
-| `OWNER_PIN` | — | **Secret.** 6-12 digits (0-9). Turns on the owner features (Advanced controls, changing Settings, the mock pool's Simulator). Unset or invalid: they're off (the log says why) |
+| `IAQUALINK_SERIAL` | first iaqua system | which system to use, if the account has several: the serial, or its last 4 characters as `docker compose run --rm pool python -m app.discover` prints them |
+| `OWNER_PIN` | — | **Secret.** 6-12 digits (0-9). Turns on the owner features (setup, changing Settings, Advanced, the pretend pool's Simulator). Unset or invalid: they're off (the log names an invalid one) |
 | `OWNER_SECRET` | random at start-up | **Secret.** Signs the owner cookie; at least 32 characters (`openssl rand -hex 32`), a shorter one is ignored with a warning. Without it, a restart logs the owner out |
 | `OWNER_TRUSTED_PROXIES` | — | comma-separated IPs/CIDRs of a reverse proxy that passes the real client address in `X-Forwarded-For`, so PIN rate limiting is per client. Leave it unset when every client reaches the app from the same address (k3s ServiceLB, see [Owner PIN](#owner-pin)) |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | uvicorn's own setting: peers whose `X-Forwarded-*` headers uvicorn applies. Leave it alone; the app reads `X-Forwarded-Proto` itself |
 | `CONFIG_PATH` | `/data/config.json` | where the Settings saved from the page are kept (see [Where settings are saved](#where-settings-are-saved)) |
+| `POLL_SECONDS` | `15` | how often to poll iAqualink while someone has the page open |
+| `IDLE_SECONDS` | `60` | stop polling this long after the last page request |
 | `PORT` | `8080` | listen port inside the container |
 | `LOG_LEVEL` | `INFO` | log verbosity |
+| `JANDY_BACKEND` | `iaqualink` | `mock` runs an in-memory pretend pool |
+| `MOCK_POOL` | `full` | which pretend pool: `full`, `combo`, `pool_only` or `heat_pump` (see [Which setup do you have?](#which-setup-do-you-have)) |
 | `MOCK_LATENCY` | `0` | seconds of fake delay per command (mock only) |
 
-`SPA_*`, `POOL_*`, `WEATHER_ZIP`/`LAT`/`LON`/`LABEL`/`COUNTRY` and the `JANDY_*_DEVICE`
-guest-toggle mapping are defaults: once Settings are saved in the page, the saved limits,
-guest toggles and weather location replace them until a **Reset to defaults**.
-`WEATHER_TZ` and `POOL_COVER_HINT` always come from the environment. Whether guests may use
-High Heat for the pool has no variable: it's on until the owner turns it off in
-[Settings](#settings).
+### Upgrading from environment settings
 
-The service refuses to start if the limits contradict each other, for example when
-`POOL_HEAT_MIN + POOL_MIN_SPREAD > POOL_CHILL_MAX`, `POOL_HIGH_HEAT_MAX` is below
-`POOL_HEAT_MAX`, or `POOL_MIN_SPREAD` is below 1. If neither `WEATHER_ZIP` nor
-`WEATHER_LAT` and `WEATHER_LON` are set, the weather card stays hidden and no weather
-data is fetched.
+Earlier versions also took the temperature limits (`SPA_*`, `POOL_*`), the device mapping
+(`JANDY_*_DEVICE`), the weather location (`WEATHER_*`) and `POOL_COVER_HINT` from the
+environment. Those are **gone**; the log names any that are still set.
+
+- **If you have saved Settings in the page**, they are used as before, and Spillover and water
+  features keep their [cover lock](#pool-cover-lock). Check these, which were never part of
+  them:
+  - `POOL_COVER_HINT=0`: the lock is back on. Clear **Lock when covered** on the toggles.
+  - `JANDY_LIGHT_DEVICE`: the first light is used. Pick yours in Settings → Your pool.
+  - `WEATHER_TZ`: forecast times now always use the location's own timezone.
+  - `JANDY_FILTER_PUMP_DEVICE`, `JANDY_SPA_MODE_DEVICE` and the two heater ones: the panel's own
+    pump and heaters are always used.
+- **If you haven't**, go through setup after upgrading. Until then the app runs on its
+  defaults, not your old variables. To carry your values over instead, save once **before**
+  upgrading: with an `OWNER_PIN` set, change something in Settings and Save.
+
+Two defaults changed, for installs without saved settings: the lowest pool heat is 75° (it
+was 82°), and switches are only offered for circuits with a recognizable name.
 
 ## What each control does
 
 | Control | On the Jandy |
 |---|---|
-| **Mode: Pool / Hot Tub** | Hot Tub runs the Hot Tub On steps, Pool runs the Hot Tub Off steps (see [Hot Tub On and Off](#hot-tub-on-and-off)). The raised segment shows the panel's spa mode. |
-| **Temp Control** | Which heat source runs: **Off**, **Maintain** (heat pump/chiller, pool only) or **High Heat** (gas heater). See [Temp Control](#temp-control). |
+| **Hot Tub** switch | Pools with a hot tub only; called **Spa** if the owner picks that. On runs the Hot Tub On steps, off the Hot Tub Off steps (see [Hot Tub On and Off](#hot-tub-on-and-off)). It shows the panel's spa mode. |
+| **Temp Control** | Which heat source runs. With both kinds: **Off**, **Maintain** (heat pump/chiller, pool only) or **High Heat** (gas heater). With one: **Off** or **Heat**. Absent when nothing heats the pool. See [Temp Control](#temp-control). |
 | **Light** | Turning it on always starts on white. Off is off. Relay color lights (Jandy, Pentair, Hayward) pick colors by switching power, so for those a note says the light may cycle on and off. |
 | **Light color** | The light's own color list (Jandy WaterColors, Pentair, Hayward, …). The panel's white ("Alpine White", "Cloud White") is shown as **White**. |
-| **Set Temp** (hot tub) | `spa_set_point`, from `SPA_MIN` to `SPA_MAX`. Dimmed and locked while Temp Control is Off. |
+| **Set Temp** (hot tub) | `spa_set_point`, within the owner's limits. Dimmed and locked while Temp Control is Off. |
 | **Set Temp** (pool) | **Heat** (the low set point, `pool_set_point`) and, in Maintain on a heat pump with chill, **Chill** (the high one, `pool_chill_set_point`) on one bar. Follows Temp Control: see [its set points](#temp-control). |
-| **Guest toggles** (by default Bubbles / Spillover / Water Features) | Switch their device on or off. Each shows in Pool mode, Hot Tub mode or both. Toggles marked as conflicting can't both be on: the other one is greyed out with "Turn off … first", and the server refuses it too. By default Spillover and Water Features conflict, and neither can be turned on while the pool is covered (see [Pool cover lock](#pool-cover-lock)). |
+| **Features** (the guest toggles) | Switch their device on or off. With a hot tub they're in two groups, **Pool** and **Hot Tub** (ones for both get their own). All of them stay visible; what can't be turned on now is greyed out, with the reason under the group's heading: the pool's while the hot tub is on, the hot tub's while it's off, and locked ones while the pool is covered (see [Pool cover lock](#pool-cover-lock)). Toggles marked as conflicting can't both be on: the other one says "Turn off … first". The server refuses all of these too. One that is already running can always be turned off. |
 | **Water Temp / Air Temp** | `spa_temp` or `pool_temp` (depending on the mode) / `air_temp`. |
 | **Weather** | An [Open-Meteo](https://open-meteo.com) forecast for the next 6 hours (temperature, chance of rain, cloud cover, humidity), cached for 10 minutes. |
 
@@ -216,11 +212,12 @@ when it can, red when it can't.
 
 ### Hot Tub On and Off
 
-The **Mode** switch runs a list of steps that the owner can change in
+The **Hot Tub** switch runs a list of steps that the owner can change in
 [Settings](#settings). The defaults are:
 
-- **Hot Tub On:** filter pump on, spa mode on, lower the spa set point to `SPA_MAX` if it's
-  above, spa heat on (so Temp Control reads High Heat). Anything already right is left
+- **Hot Tub On:** filter pump on, spa mode on, lower the spa set point to the owner's highest
+  if it's above, spa heat on (so Temp Control reads High Heat; skipped if the owner said there
+  is no heater). Anything already right is left
   alone. The pool heater and heat pump aren't touched.
 - **Hot Tub Off:** spa heat off, then spa mode off. The filter pump is left alone.
 
@@ -230,8 +227,7 @@ actually did. A failing step stops the run and the page says which ("Hot Tub On 
 step 2 of 4 …").
 
 A custom Hot Tub On should include a `spa_pump` on step (or a scene that turns spa mode on):
-the Mode switch shows the panel's spa mode, so without it Hot Tub won't be selected
-afterwards.
+the switch shows the panel's spa mode, so without it the switch goes back to off.
 
 **Hot Tub Off puts the pool's heating back.** Hot Tub On remembers whether the pool heater
 and heat pump were on, and Hot Tub Off sets them back that way after its steps, with these
@@ -245,6 +241,15 @@ It's tried once. If it fails, the page says so and a later Hot Tub Off doesn't t
 memory survives a restart (see [Where settings are saved](#where-settings-are-saved)).
 
 ### Temp Control
+
+This describes a pool with both a heat pump and a gas heater. With one heat source there's
+nothing to tell apart, so its button just says **Heat**:
+
+- **Only a gas heater:** Heat is High Heat below, with the same question before heating the
+  pool. It has one highest temperature ("Pool heat, highest").
+- **Only a heat pump:** Heat is Maintain below (and is called Maintain if the heat pump can
+  also chill). There's no question, and the 60°F rule applies. In hot tub mode there's no
+  Temp Control: the panel runs the heat pump, and the page never switches it off.
 
 | Setting | What runs | When it can be picked |
 |---|---|---|
@@ -264,8 +269,8 @@ refuses it. On a °C panel the reading is converted first. The 60°F isn't confi
 **Maintain is turned off when the page is opened in cold air.** If Maintain is already on and
 the air has dropped below 60°F, opening the page (or coming back to it) turns the heat pump
 off and shows "Maintain turned off: Ambient air temp has dropped too low to maintain pool
-temp. Select high heat to maintain temperature." (The last sentence is left out when the
-owner has turned off High Heat for the pool.) Good to know:
+temp. Select High Heat to maintain temperature." (The last sentence is left out without a gas
+heater, or when the owner has turned off High Heat for the pool.) Good to know:
 
 - Nothing is turned off while nobody opens the page, or later on a page that just stays
   open. The panel keeps its own rules.
@@ -288,30 +293,31 @@ Temp Control only, not Advanced, a OneTouch scene or the owner's Hot Tub steps.
 
 **Set points** follow the setting:
 
-- **Maintain:** Heat and Chill, up to `POOL_HEAT_MAX` and `POOL_CHILL_MAX`, with Chill at
-  least `POOL_MIN_SPREAD` above Heat. Switching to Maintain lowers set points that High Heat
+- **Maintain:** Heat and Chill, up to the owner's highest for each, with Chill at
+  least 5° (or what the owner set) above Heat. Switching to Maintain lowers set points that High Heat
   left above those caps.
-- **High Heat (pool):** Heat only, up to `POOL_HIGH_HEAT_MAX`. The panel still holds a Chill
+- **High Heat (pool):** Heat only, up to "Pool heat, highest in High Heat". The panel still holds a Chill
   set point, so raising Heat pushes the hidden Chill up to keep the spread.
-- **High Heat (hot tub):** the spa set point, from `SPA_MIN` to `SPA_MAX`.
+- **High Heat (hot tub):** the spa set point, within the owner's limits.
 - **Off:** dimmed and locked on the page.
 
 ### Pool cover lock
 
-While the pool is covered, the guest toggles that drive the Spillover and Water Features
-devices (`JANDY_SPILLOVER_DEVICE` and `JANDY_WATER_FEATURES_DEVICE`, whatever the toggles are
-called) can't be turned on. They're greyed out with "Disabled while cover is closed." (or
-"partially open"), and the server refuses them too.
+On a pool whose panel reports a cover, each guest toggle has a **Lock when covered** checkbox
+(in setup, and in Settings → Guest toggles). With it on, the toggle can't be turned on unless
+the cover is fully open: it's greyed out with "Disabled while cover is closed." (or "partially
+open"), and the server refuses it too. It starts on for suggested spillovers and water features
+and for any toggle you add yourself.
 
 - It only stops turning them **on**. One that is already running when the cover closes keeps
   running, and can be turned off as usual.
-- It covers those guest toggles only, not Advanced, the Hot Tub steps, or another OneTouch
+- It covers the guest toggle only, not Advanced, the Hot Tub steps, or another OneTouch
   scene that happens to switch the same equipment.
 - It goes by the panel's `cover_pool`: `1` is closed, `0` is open and `3` is partly open
   (all confirmed on a real panel). Any other value counts as partly open too. A panel that
-  reports nothing is never locked.
+  has never reported a cover is never locked; one that stops reporting it keeps the lock.
 
-If your panel's cover reading is wrong, turn the lock off with `POOL_COVER_HINT=0`.
+If your panel's cover reading is wrong, clear the checkbox.
 
 ## Settings (the gear)
 
@@ -321,7 +327,7 @@ sections, and the header shows which one you're in:
 
 | Section | What's in it |
 |---|---|
-| **Settings** (opens first) | The app's own configuration: Main page, Temperature limits, Hot Tub On / Off, Guest toggles, Weather. Anyone can read it; changing it needs the owner PIN. Also **QR codes & sign** and, on the mock pool only, the **Simulator** |
+| **Settings** (opens first) | The app's own configuration: Your pool, Main page, Temperature limits, Hot Tub On / Off, Guest toggles, Weather. Anyone can read it; changing it needs the owner PIN. Also **QR codes & sign** and, on the mock pool only, the **Simulator** |
 | **Advanced** | Owner controls for every device on the panel (needs the owner PIN) |
 | **Equipment status** | The read-only panel report described below |
 
@@ -369,17 +375,19 @@ a few seconds.
 
 | Part | What it sets |
 |---|---|
-| **Main page** | Which parts guests see: weather card, 6-hour forecast chart, water/air temperature, Mode switch (Pool / Hot Tub), light switch, light color, Temp Control and set temperatures, guest toggles. These only hide things on the page; the server doesn't enforce them |
-| **Temperature limits** | Spa lowest/highest, pool heat lowest/highest, pool chill highest, how far chill stays above heat, and "Pool heat, highest in High Heat". Checked as you type with the server's rules (whole numbers, 34-104, lowest ≤ highest, heat lowest + spread ≤ chill highest, High Heat highest ≥ pool heat highest). Also **Allow high heat in pool mode (Pool Heater in iAqualink)**: whether guests can use the gas heater for the pool (see [Temp Control](#temp-control)) |
-| **Hot Tub On / Off** | The steps each side of the Mode switch runs, in order (up to 12): switch a pump, heater, heat pump, aux or variable-speed pump on/off; turn a OneTouch scene on/off; turn a light on, optionally with an effect; or cap the spa set point (it only ever lowers it, and never above the spa limit's highest). Add, remove and reorder steps |
-| **Guest toggles** | Up to 20 switches for guests: a label, a device (aux circuits, lights and OneTouch scenes, plus the devices the `JANDY_*_DEVICE` mapping gave Bubbles, Spillover and Water Features), Pool and/or Spa (Hot Tub) mode, and which other toggles it can't be on with (always both ways). A device mapped to the filter pump, spa mode, spa heater or pool heater can never be a guest toggle (refused on Save, and at the switch). A OneTouch scene can, but Save warns you: a scene can switch pumps and heaters, and guests will be able to run it |
-| **Weather** | The zip code and the name on the weather card. Only the name is shown to guests: until you unlock, Settings shows the weather location blank, and the server never sends it to a locked browser |
+| **Your pool** | What the panel reports, whether there is a heater, whether to show the hot tub and whether it's called Hot Tub or Spa, which light guests control (if there are several), and **Go through setup again** |
+| **Main page** | Which parts guests see: weather card, 6-hour forecast chart, water/air temperature, Hot Tub switch, light switch, light color, Temp Control and set temperatures, guest toggles. These only hide things on the page; the server doesn't enforce them |
+| **Temperature limits** | Spa lowest/highest, pool heat lowest/highest ("highest in Maintain" and "highest in High Heat" with both heat sources), pool chill highest, and how far chill stays above heat. Checked as you type with the server's rules (whole numbers, 34-104, lowest ≤ highest, heat lowest + spread ≤ chill highest, High Heat highest ≥ pool heat highest). Only the ones your pool uses are shown. Also **Allow high heat in pool mode (Pool Heater in iAqualink)**, or **Let guests heat the pool** with a single heater: whether guests can use the gas heater for the pool (see [Temp Control](#temp-control)) |
+| **Hot Tub On / Off** | (With a hot tub.) The steps the Hot Tub switch runs when turned on and off, in order (up to 12): switch a pump, heater, heat pump, aux or variable-speed pump on/off; turn a OneTouch scene on/off; turn a light on, optionally with an effect; or cap the spa set point (it only ever lowers it, and never above the spa limit's highest). Add, remove and reorder steps |
+| **Guest toggles** | Up to 20 switches for guests: a label, a device (aux circuits, lights and OneTouch scenes), whether it's for the pool, the hot tub or both, [Lock when covered](#pool-cover-lock), and which other toggles it can't be on with (always both ways). Pumps and heaters can never be guest toggles (refused on Save, and at the switch). A OneTouch scene can, but Save warns you: a scene can switch pumps and heaters, and guests will be able to run it |
+| **Weather** | The zip or postal code, the country (two letters), and the name on the weather card. Only the name is shown to guests: without one, they see the town. Until you unlock, Settings shows the weather location blank, and the server never sends it to a locked browser |
 
 Device pickers list what the panel reports (key and label). If someone saves Settings
 elsewhere while you have unsaved changes, the page says so and offers **Reload** (your
 changes are dropped); a Save based on an old version is refused the same way. A rejected
 value shows the server's reason next to the field. **Reset to defaults** (after a
-confirmation) deletes the saved settings and goes back to the environment's defaults.
+confirmation) deletes the saved settings, goes back to the defaults for what your panel
+reports, and offers setup again.
 
 #### Where settings are saved
 
@@ -427,8 +435,8 @@ server's reason if it was refused.
 Makes QR codes in the browser, with nothing sent to the server or looked up online:
 
 - **Open the pool page.** Prefilled with the address you opened the page at. Change it
-  if guests should use another one, for example `https://pool.lab.kleincogroup.com` on
-  your home Wi-Fi.
+  if guests should use another one, for example its name on your home
+  Wi-Fi.
 - **Join the Wi-Fi** (optional). Network name, password, security (WPA/WPA2/WPA3, or
   None) and whether the network is hidden. This makes the standard
   `WIFI:T:WPA;S:<name>;P:<password>;H:false;;` code that iPhone and Android cameras
@@ -484,7 +492,7 @@ showing their age. The view never includes serials, account details or session I
 
   The pool cover closing, or a change in Settings, never switches anything by itself.
 - **Set point writes keep the spread.** Heat and chill are written in an order that keeps
-  chill at least `POOL_MIN_SPREAD` above heat, even if one of the two writes fails. Set
+  chill at least the owner's spread above heat, even if one of the two writes fails. Set
   points just written are trusted for the same 20 seconds, so changing one of them right
   after the other is checked against the new value, not the one the cloud still reports.
 - **No reversing a change that hasn't landed.** Within those 20 seconds, asking for the
@@ -537,67 +545,7 @@ Don't expose the container port directly to the Internet.
 
 ## Deploying on Kubernetes
 
-`k8s/` is a kustomization (Deployment, Service, Ingress, ConfigMap, and a
-PersistentVolumeClaim `pvc.yaml` for saved Settings) written for the author's home lab, which uses Traefik ingress, wildcard TLS from a default TLSStore, an
-in-cluster registry and Argo CD. Copy it and change these for your cluster:
-
-| File | Change |
-|---|---|
-| `k8s/kustomization.yaml` | `images:` name and `newTag`: where you push the image |
-| `k8s/ingress.yaml` | `ingressClassName`, hosts, and TLS (`secretName` if you don't have a default certificate) |
-| `k8s/short-name.yaml` | the short LAN name (`http://pool/` redirects to the HTTPS host) and its target; Traefik-only, so remove it from `kustomization.yaml` otherwise |
-| `k8s/configmap.yaml` | your limits and `JANDY_*_DEVICE` mapping (never the owner PIN or secret: this file is in git) |
-| `k8s/pvc.yaml` | `storageClassName`, if you don't want the cluster's default StorageClass |
-
-Then build, push and apply:
-
-```bash
-docker build -t <registry>/jandy-home-webui:<tag> .
-docker push <registry>/jandy-home-webui:<tag>
-
-kubectl create namespace pool
-# Credentials, plus anything you'd rather not commit (for example your WEATHER_ZIP):
-kubectl -n pool create secret generic iaqualink-credentials \
-  --from-literal=IAQUALINK_USERNAME='you@example.com' \
-  --from-literal=IAQUALINK_PASSWORD='…' \
-  --from-literal=WEATHER_ZIP='12345'
-kubectl -n pool apply -k k8s/
-```
-
-To turn on the owner features, add `OWNER_PIN` and `OWNER_SECRET` to the same Secret (never
-to `configmap.yaml` or anything else in git), then restart the pod: the Secret is loaded
-with `envFrom`, and a changed Secret doesn't restart the pod by itself.
-
-```bash
-kubectl -n pool patch secret iaqualink-credentials --type merge \
-  -p "{\"stringData\":{\"OWNER_PIN\":\"<6-12 digits>\",\"OWNER_SECRET\":\"$(openssl rand -hex 32)\"}}"
-kubectl -n pool rollout restart deploy/pool
-```
-
-- **Any key in the Secret becomes a setting**, because the Secret is loaded with
-  `envFrom`.
-- **Don't build the Secret with `--from-env-file` from a file whose values are quoted.**
-  kubectl keeps the quotes, and iAqualink then rejects the password.
-- **Keep it at one replica.** The Deployment runs one replica with the `Recreate`
-  strategy, as a non-root user, with a read-only root filesystem.
-- **Saved Settings live on the `pool-config-data` PVC** (64Mi, `ReadWriteOnce`, the
-  cluster's default StorageClass). The pod sets `fsGroup: 1000` so uid 1000 can write it,
-  but hostPath-based provisioners such as k3s `local-path` don't apply `fsGroup`; it works
-  there anyway because `local-path` creates its directories mode 0777. On another
-  provisioner, check that the pod can write `/data` (Save says "Settings storage isn't
-  available" if not). The PVC is annotated so Argo CD never prunes or deletes it.
-- **`deploy/dev/` is an overlay that always runs the mock backend.** It never loads the
-  iAqualink Secret and forces `JANDY_BACKEND=mock`, so you can try changes without touching the pool:
-  `kubectl kustomize deploy/dev | sed "s/:dev-image-tag/:<tag>/" | kubectl -n <dev-ns> apply -f -`
-  The owner features and the Simulator are read-only there unless you create an optional
-  Secret named `pool-dev-owner` in that namespace (don't reuse the real PIN), then restart
-  the pod:
-
-  ```bash
-  kubectl -n <dev-ns> create secret generic pool-dev-owner \
-    --from-literal=OWNER_PIN='<6-12 digits>' \
-    --from-literal=OWNER_SECRET="$(openssl rand -hex 32)"
-  ```
+`k8s/` holds the author's manifests, to copy from. See [docs/kubernetes.md](docs/kubernetes.md).
 
 ## Security notes
 
@@ -625,14 +573,14 @@ Needs Python 3.14 (the pinned iaqualink-py commit requires it) and
 ```bash
 uv sync
 uv run pytest
-JANDY_BACKEND=mock MOCK_LATENCY=1 uv run uvicorn app.main:app --reload --port 8080
+JANDY_BACKEND=mock MOCK_POOL=combo OWNER_PIN=123456 CONFIG_PATH=/tmp/pool.json uv run uvicorn app.main:app --reload --port 8080
 ```
 
 Where things are:
 
 - `app/service.py`: the house rules.
 - `app/backends/iaqualink.py`: maps the house rules onto iaqualink-py.
-- `app/backends/mock.py`: the pretend pool.
+- `app/backends/mock.py`: the pretend pools.
 - `app/equipment.py`: the read-only Equipment status rows.
 - `app/weather.py`: the forecast.
 - `app/discover.py`: the read-only device lister.
@@ -641,7 +589,7 @@ Where things are:
 - `app/static/`: the UI, in plain HTML, CSS and JS with no build step and no CDNs.
   `app.js` is the main page (driven by `/api/config` and `state.toggles`) and the
   Equipment status rows; `settings.js`/`settings.css` are the Settings sheet and QR sign;
-  `owner.js`/`owner.css` are the owner PIN, the Settings forms, the Advanced controls and
+  `setup.js`/`setup.css` are the first-run setup; `owner.js`/`owner.css` are the owner PIN, the Settings forms, the Advanced controls and
   the confirm dialog.
 - `app/static/vendor/`: third-party browser code, copied unchanged (see [Credits](#credits)).
 
@@ -671,25 +619,27 @@ its new state. A request the house rules don't allow gets a 409 with the reason 
 | `POST /api/simulator` | `cover` (`"open"`, `"partially_open"`, `"closed"`) and/or `air_temp` (-20 to 120) | mock pool only (404 on a real one). Owner only |
 | `/api/advanced/…` | see `app/advanced.py` | PIN unlock and lock, and the Advanced controls |
 
-`/api/spa/bubbles`, `/api/pool/spillover` and `/api/pool/water_features` (`{"on": true}`) are
-still there for older pages.
-
 Fields in `/api/state` worth knowing:
 
-- `temp_control`: `setting`; `options` (what can be shown in this mode); `pool_high_heat` (the
+- `has`: what the pool has (`spa`, `heater`, `heat_pump`, `chill`, `cover`), and what the panel
+  itself says about the first two (`panel_spa`, `panel_heater`). `setup_done`: whether the owner
+  has been through setup.
+- `temp_control`: `setting`; `options` (what can be picked in this mode; empty when there's
+  nothing to control); `labels` (what to call each); `set_temp` (whether a set point does
+  anything); `pool_high_heat` (the
   owner's setting); `maintain_blocked` (`"air"`, `"mode"`, `"no_heatpump"` or null) and
   `maintain_min_air` (60, in °F).
 - `pool.high_heat_max` and `pool.high_heat_chill_max`: the pool caps in High Heat;
   `pool.heat_max` and `pool.chill_max` are the ones for Maintain.
 - `pool.cover` (`"closed"`, `"partially_open"`, `"open"` or null), and `cover_blocked` on each
-  entry of `toggles` (the cover state that locks it, or null). `pool.covered` and
-  `pool.cover_hint` are still sent for older pages.
+  entry of `toggles` (the cover state that locks it, or null).
 - `simulator` (`cover`, `air_temp`): mock pool only.
 - `equipment`: `{"groups": [{"id", "title", "note", "rows": [{"id", "label", "value",
   "warn"}]}]}`. Group and row ids are stable; see `app/equipment.py`.
 
 In `/api/config`, the High Heat setting is `temp_control.pool_high_heat` (true by default) and
-its cap is `limits.pool_high_heat_max`.
+its cap is `limits.pool_high_heat_max`. `equipment` holds the owner's answers: `spa`, `heater`,
+`light` and `setup_done`.
 
 ### Why iaqualink-py is pinned to a commit
 
@@ -703,18 +653,19 @@ purpose, and rerun the tests when you do.
 
 | Symptom | Likely cause |
 |---|---|
+| Setup says "Waiting for the pool controller" | The same causes as the red dot, below |
 | Red dot and "Can't reach the pool controller" | Wrong login (the log says "rejected the username/password"), the panel is offline in the iAqualink app, or there's no Internet connection |
 | A toggle says "try again" | The controller sent an incomplete update or is offline. The server refuses rather than guessing |
-| A guest toggle is missing | Its device isn't on the panel (default toggles come from the `JANDY_*_DEVICE` mapping; run `python -m app.discover`), it's set for the other mode, or Main page → Guest toggles is off. Check Settings → Guest toggles |
+| A guest toggle is missing | Its device isn't on the panel, it's set for the other mode, or Main page → Guest toggles is off. Check Settings → Guest toggles |
 | Maintain says "Disabled", or turned itself off | The air is below 60°F, or the panel reports no air temperature (see [Temp Control](#temp-control)) |
-| No High Heat button in Pool mode | The owner turned it off: Settings → Temperature limits → Allow high heat in pool mode (Pool Heater in iAqualink) |
-| Set Temp is dimmed | Temp Control is Off. Pick Maintain or High Heat |
-| Spillover or Water Features says "Disabled while cover is closed" | The panel reports the pool cover closed or partly open. If that reading is wrong, set `POOL_COVER_HINT=0` (see [Pool cover lock](#pool-cover-lock)) |
-| A changed `SPA_*` or `POOL_*` variable has no effect | Saved Settings replace it. Change it in Settings, or use Reset to defaults |
+| No High Heat (or Heat) button in Pool mode | The owner turned it off (Settings → Temperature limits), or said the pool has no heater (Settings → Your pool) |
+| Set Temp is dimmed | Temp Control is Off. Pick another setting |
+| A toggle is greyed out, with "Disabled while cover is closed" | The panel reports the pool cover closed or partly open. If that reading is wrong, clear the toggle's Lock when covered (see [Pool cover lock](#pool-cover-lock)) |
+| A `SPA_*`, `POOL_*`, `WEATHER_*` or `JANDY_*_DEVICE` variable has no effect | They're gone: use Settings (see [Upgrading](#upgrading-from-environment-settings)) |
 | Advanced says "Owner controls are off" | `OWNER_PIN` isn't set, or isn't 6-12 digits (the log says so) |
 | Save says "Settings storage isn't available" | `CONFIG_PATH`'s directory isn't writable; mount a volume at `/data` |
-| Set point changes refused on a °C panel | Set the `SPA_*` and `POOL_*` limits in °C. Set points below 32 are always refused |
-| Weather card missing | No `WEATHER_ZIP` or `WEATHER_LAT`/`WEATHER_LON` is set, or Open-Meteo is unreachable |
+| Set point changes refused on a °C panel | Change the temperature limits in Settings to °C. Set points below 32 are always refused |
+| Weather card missing | No zip code is set (Settings → Weather), it wasn't found, or Open-Meteo is unreachable |
 | No "Add to Home Screen" button on Android | The site isn't on HTTPS. Use Chrome's menu → Add to Home screen |
 
 ## Credits
@@ -729,3 +680,8 @@ purpose, and rerun the tests when you do.
   replace the file with a newer release's `dist/qrcode.js` and change the version in the
   file name, `index.html` and here. "QR Code" is a registered trademark of DENSO WAVE
   INCORPORATED.
+
+## License
+
+[MIT](LICENSE). Not affiliated with or endorsed by Jandy, Zodiac, Fluidra or iAqualink; those
+names belong to their owners.

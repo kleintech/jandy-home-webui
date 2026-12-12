@@ -1,6 +1,6 @@
 """The contract between the guest-facing service and whatever talks to the Jandy.
 
-The service only ever speaks in pool terms ("spa mode", "bubbles"); each backend maps
+The service only ever speaks in pool terms ("spa mode", "pool heater"); each backend maps
 those onto its own device names. That keeps the business rules testable against the
 mock and the Jandy-specific naming in one file.
 """
@@ -16,9 +16,6 @@ Switch = Literal[
     "spa_mode",
     "spa_heater",
     "pool_heater",
-    "bubbles",
-    "water_features",
-    "spillover",
     "light",
 ]
 
@@ -38,19 +35,19 @@ class Snapshot:
     pool_heat_set: int | None = None
     # None when the controller has no chiller / chill setpoint.
     pool_chill_set: int | None = None
-    bubbles: bool = False
-    water_features: bool = False
-    spillover: bool = False
-    spillover_available: bool = False
+    # What the panel says it has. False only when it is sure: a pool-only panel has no
+    # spa; a blank heater reading means no heater output (a panel with the output but
+    # nothing wired to it still reads "off", so the owner has the last word in setup).
+    spa_present: bool = True
+    heater_present: bool = True
     light_available: bool = False
     light_on: bool = False
     light_color: str | None = None
     light_colors: list[str] = field(default_factory=list)
     # Lights that change color by power-cycling (Jandy/Pentair/Hayward on a relay).
     light_cycles: bool = False
-    # Panel's pool cover reading: True covered, False uncovered, None unknown.
-    pool_covered: bool | None = None
-    # The same reading as a position: "closed", "partially_open", "open", None unknown.
+    # Pool cover position: "closed", "partially_open", "open"; None = the panel reports
+    # no cover.
     pool_cover: str | None = None
     # Read-only owner view built by app.equipment.build(): {"groups": [...]}.
     equipment: dict = field(default_factory=dict)
@@ -69,6 +66,9 @@ class StaleData(BackendError):
 
 
 class Backend(Protocol):
+    # The light the guest page controls, picked in Settings; None = the panel's first.
+    light_key: str | None
+
     async def start(self) -> None: ...
 
     async def close(self) -> None: ...

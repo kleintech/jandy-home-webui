@@ -107,8 +107,8 @@ def cmds(cloud):
     return [c for c, _ in wire(cloud)]
 
 
-def owner_client(cloud, **mapping):
-    backend = asyncio.run(make_backend(cloud, **mapping))
+def owner_client(cloud):
+    backend = asyncio.run(make_backend(cloud))
     svc = PoolService(backend, poll_seconds=3600, stale_retry_seconds=0)
     c = TestClient(create_app(svc, OwnerGate(PIN, b"test-secret")))
     c.__enter__()
@@ -199,14 +199,13 @@ def test_backend_refuses_non_allowlisted_keys_on_its_own(cloud, key):
     asyncio.run(go())
 
 
-def test_placeholder_virtual_auxes_are_flagged_but_mapped_ones_are_not(client):
-    # Bug: 28 unused "Aux V<n>" slots shown like real circuits, or the one used for
-    # Water Features ("Aux V1") hidden away with them.
+def test_placeholder_virtual_auxes_are_flagged_but_named_ones_are_not(client):
+    # Bug: 28 unused "Aux V<n>" slots shown like real circuits, or a slot the
+    # owner named and uses hidden away with them.
     v = client.get("/api/advanced").json()
     assert item(v, "aux_5")["placeholder"] is True and item(v, "aux_D8")["placeholder"] is True
-    assert item(v, "aux_4")["placeholder"] is False and item(v, "aux_4")["role"] == "water_features"
+    assert item(v, "aux_4")["placeholder"] is False  # named "Wtr Feature"
     assert item(v, "aux_3")["placeholder"] is False  # "Aux3": not a virtual slot
-    assert item(v, "aux_2")["role"] == "bubbles"
 
 
 # ---- toggle safety -----------------------------------------------------------------
@@ -290,13 +289,13 @@ def test_guest_and_owner_share_the_settle_window(client, cloud):
     # Bug: a guest turns Bubbles (aux_2) on; the cloud lags; the owner's "on" for
     # aux_2 toggles it back off (and vice versa).
     lagging(cloud)
-    client.post("/api/spa/bubbles", json={"on": True})
+    client.post("/api/toggle", json={"id": "bubbles", "on": True})
     r = client.post("/api/advanced/switch", json={"key": "aux_2", "on": True})
     assert r.status_code == 200
     assert cmds(cloud) == ["set_aux_2"]
     client.post("/api/advanced/switch", json={"key": "aux_4", "on": True})  # water features
     cloud.sent.clear()
-    client.post("/api/pool/water_features", json={"on": True})
+    client.post("/api/toggle", json={"id": "water_features", "on": True})
     assert wire(cloud) == []
     assert cloud._aux("aux_4")["state"] == "1"
 

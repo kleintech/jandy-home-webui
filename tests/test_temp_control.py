@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from app import equipment
 from app.backends.base import BackendError
 from app.backends.mock import MockBackend
-from app.config_store import ConfigStore
+from app.config_store import ConfigStore, Detected
 from app.main import create_app
 from app.service import PoolService
 
@@ -177,7 +177,7 @@ class TestSetpointCaps:
         # to make the cap the only reason).
         backend.state.pool_chill_set = None
         r = client.post("/api/pool/setpoints", json={"heat_set": 100})
-        assert r.status_code == 409 and "between 82 and 99" in r.json()["detail"]
+        assert r.status_code == 409 and "between 75 and 99" in r.json()["detail"]
 
     def test_hot_tub_high_heat_does_not_lift_the_pool_cap(self, client, backend):
         # Bug: in spa mode the spa heater reads as High Heat, so pool set points get
@@ -344,39 +344,30 @@ class TestCover:
             assert tg["bubbles"]["cover_blocked"] is None
             for tid in ("spillover", "water_features"):
                 assert c.post("/api/toggle", json={"id": tid, "on": True}).status_code == 409
-            assert c.post("/api/pool/spillover", json={"on": True}).status_code == 409
-            assert c.post("/api/pool/water_features", json={"on": True}).status_code == 409
-        assert not [x for x in backend.calls if x[0] == "set_switch"]
-
-    def test_legacy_endpoint_locked_without_a_spillover_toggle(self, backend, tmp_path):
-        # Bug: the fallback /api/pool/spillover path (default settings whose
-        # Spillover / Water Features devices didn't resolve, so no such guest toggle)
-        # skips the cover check.
-        backend.home["cover_pool"] = "1"
-        keys = backend.switch_keys()
-        backend.switch_keys = lambda: {k: v for k, v in keys.items()
-                                       if k not in ("spillover", "water_features")}
-        with make_client(backend, tmp_path) as c:
-            assert c.app.state.svc.app_config().toggle("spillover") is None
-            assert c.post("/api/pool/spillover", json={"on": True}).status_code == 409
-            assert c.post("/api/pool/water_features", json={"on": True}).status_code == 409
-        assert not [x for x in backend.calls if x[0] == "set_switch"]
+        assert not backend.calls
 
     def test_turning_off_under_the_cover_is_allowed(self, backend, tmp_path):
         # Bug: the lock also blocks the way out (water running when the cover closed).
         backend.home["cover_pool"] = "1"
-        backend.state.spillover = True
+        backend.extra["onetouch_1"] = True
         with make_client(backend, tmp_path) as c:
             assert c.post("/api/toggle", json={"id": "spillover", "on": False}).status_code == 200
 
     def test_open_cover_unlocks(self, client, backend):
         assert client.post("/api/toggle", json={"id": "spillover", "on": True}).status_code == 200
 
-    def test_cover_lock_can_be_turned_off(self, backend, tmp_path):
-        # Bug: POOL_COVER_HINT=0 (a panel whose cover reading is wrong) still locks.
+    def test_the_lock_is_the_owners_choice_per_toggle(self, backend, tmp_path):
+        # Bug: the lock still tied to the toggle's id, so clearing "Lock when covered"
+        # does nothing, or ticking it on another toggle doesn't lock that one.
         backend.home["cover_pool"] = "1"
-        with make_client(backend, tmp_path, cover_hint=False) as c:
+        with make_client(backend, tmp_path) as c:
+            svc = c.app.state.svc
+            cfg = svc.app_config().model_copy(deep=True)
+            for t in cfg.guest_toggles:
+                t.lock_when_covered = t.id == "bubbles"
+            svc.config.save(cfg, cfg.version)
             assert c.post("/api/toggle", json={"id": "spillover", "on": True}).status_code == 200
+            assert c.post("/api/toggle", json={"id": "bubbles", "on": True}).status_code == 409
 
 
 class TestExpectedMode:
@@ -541,12 +532,12 @@ def test_settings_saved_before_the_high_heat_setting_still_load(tmp_path):
     # Bug: the new section is required, so an existing settings file is thrown away on
     # upgrade, or loads with High Heat turned off.
     store = ConfigStore(tmp_path / "c.json")
-    cfg = store.current({})
+    cfg = store.current(Detected())
     store.save(cfg, cfg.version)
     doc = json.loads((tmp_path / "c.json").read_text())
     del doc["temp_control"]
     doc["limits"]["spa_max"] = 101
     (tmp_path / "c.json").write_text(json.dumps(doc))
     again = ConfigStore(tmp_path / "c.json")
-    assert again.saved and again.current({}).limits.spa_max == 101
-    assert again.current({}).temp_control.pool_high_heat is True
+    assert again.saved and again.current(Detected()).limits.spa_max == 101
+    assert again.current(Detected()).temp_control.pool_high_heat is True

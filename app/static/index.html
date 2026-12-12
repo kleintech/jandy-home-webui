@@ -27,10 +27,12 @@
   <script src="/static/settings.js" defer></script>
   <link rel="stylesheet" href="/static/owner.css">
   <script src="/static/owner.js" defer></script>
+  <link rel="stylesheet" href="/static/setup.css">
+  <script src="/static/setup.js" defer></script>
 </head>
 <body class="loading" data-mode="pool">
   <header class="topbar">
-    <h1>Pool &amp; Spa</h1>
+    <h1 id="page-title">Pool &amp; Spa</h1>
     <span id="conn" class="dot" role="img" aria-label="Connecting" title="Connecting"></span>
     <button id="settings-btn" class="icon-btn settings-btn" type="button" aria-label="Settings" aria-haspopup="dialog" aria-controls="settings" aria-describedby="settings-badge-text" title="Settings">
       <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
@@ -44,16 +46,21 @@
   <div id="banner" class="banner" role="alert" hidden>Can't reach the pool controller</div>
 
   <main>
+    <!-- Until the owner has been through setup (setup.js). -->
+    <section id="setup-card" class="card setup-card" aria-labelledby="setup-card-h" hidden>
+      <h2 id="setup-card-h" class="subhead sec-head">Finish setting up</h2>
+      <p class="note">This page is using its best guess about your pool. Setup takes a couple of minutes and needs the owner PIN.</p>
+      <button id="setup-open" class="btn-primary" type="button">Set up this pool</button>
+    </section>
+
     <section id="weather" class="card" aria-label="Weather" hidden></section>
 
-    <!-- Mode: pool or hot tub. The chosen segment is a raised tile on a sunken
-         track; only the hot tub uses the warm colour. -->
-    <section id="mode-card" class="card" aria-labelledby="mode-h">
-      <h2 id="mode-h" class="subhead sec-head">Mode</h2>
-      <div class="segmented" id="mode-switch" role="group" aria-labelledby="mode-h">
-        <button id="mode-pool" class="seg" type="button" aria-pressed="true" data-target="pool" data-kind="pool"><span class="seg-main"><svg class="seg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 8c2 0 2-2 5-2s3 2 5 2 2-2 5-2 3 2 5 2M2 13c2 0 2-2 5-2s3 2 5 2 2-2 5-2 3 2 5 2M2 18c2 0 2-2 5-2s3 2 5 2 2-2 5-2 3 2 5 2"/></svg>Pool</span></button>
-        <button id="mode-spa" class="seg" type="button" aria-pressed="false" data-target="spa" data-kind="warm"><span class="seg-main"><svg class="seg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12h18v3a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5v-3zM6 20l-1 2M18 20l1 2M8 8c0-1 1-1 1-2s-1-1-1-2M12 8c0-1 1-1 1-2s-1-1-1-2M16 8c0-1 1-1 1-2s-1-1-1-2"/></svg>Hot Tub</span></button>
-      </div>
+    <!-- The hot tub, on or off ("Spa" if the owner calls it that: app.js). -->
+    <section id="mode-card" class="card" aria-label="Hot Tub">
+      <button id="t-spa" class="toggle mode-toggle" type="button" aria-pressed="false">
+        <span class="toggle-label mode-label"><svg class="seg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12h18v3a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5v-3zM6 20l-1 2M18 20l1 2M8 8c0-1 1-1 1-2s-1-1-1-2M12 8c0-1 1-1 1-2s-1-1-1-2M16 8c0-1 1-1 1-2s-1-1-1-2"/></svg><span id="spa-name">Hot Tub</span></span>
+        <span class="switch" aria-hidden="true"></span>
+      </button>
       <p id="busy" class="status" role="status" hidden><span class="spinner" aria-hidden="true"></span><span id="busy-text"></span></p>
     </section>
 
@@ -77,7 +84,10 @@
           <span class="switch" aria-hidden="true"></span>
         </button>
         <button id="light-color" class="color-btn" type="button" aria-haspopup="dialog" aria-controls="color-sheet" aria-label="Light color: White, change">
-          <span class="toggle-label" aria-hidden="true">Light Color</span>
+          <span class="color-text" aria-hidden="true">
+            <span class="toggle-label">Light Color</span>
+            <span class="tap-hint">Tap to change</span>
+          </span>
           <span class="chip-swatch color-circle" id="light-swatch" aria-hidden="true"></span>
         </button>
       </div>
@@ -87,14 +97,15 @@
     <section id="options-card" class="card" aria-label="Options">
       <div id="setpoints">
       <!-- Temp Control: which heat sources run. Pool: Off / Maintain (heat pump
-           and chiller) / High Heat (gas heater). Hot tub: Off / High Heat. Set Temp
-           below follows it. Hidden when the server doesn't send temp_control. -->
+           and chiller) / High Heat (gas heater). Hot tub: Off / High Heat. The server
+           says which ones this pool has and what they are called (one heat source:
+           just "Heat"). Set Temp below follows it. -->
       <div id="temp-ctl" class="temp-ctl" hidden>
         <h2 id="tc-h" class="subhead sec-head">Temp Control - Pool</h2>
         <div class="segmented" id="tc-switch" role="group" aria-labelledby="tc-h">
           <button id="tc-off" class="seg" type="button" aria-pressed="false" data-setting="off" data-kind="neutral"><span class="seg-main">Off</span></button>
-          <button id="tc-maintain" class="seg" type="button" aria-pressed="false" data-setting="maintain" data-kind="pool"><span class="seg-main">Maintain</span><span class="seg-sub" id="tc-maintain-sub" hidden>Disabled</span></button>
-          <button id="tc-high" class="seg" type="button" aria-pressed="false" data-setting="high_heat" data-kind="warm"><span class="seg-main">High Heat</span></button>
+          <button id="tc-maintain" class="seg" type="button" aria-pressed="false" data-setting="maintain" data-kind="pool"><span class="seg-main" id="tc-maintain-label">Maintain</span><span class="seg-sub" id="tc-maintain-sub" hidden>Disabled</span></button>
+          <button id="tc-high" class="seg" type="button" aria-pressed="false" data-setting="high_heat" data-kind="warm"><span class="seg-main" id="tc-high-label">High Heat</span></button>
         </div>
         <p id="tc-note" class="note tc-note" hidden>Maintain disabled: Air temp too low.</p>
         <div class="tc-rule" aria-hidden="true"></div>
@@ -136,11 +147,14 @@
       </div>
 
       </div>
+    </section>
 
-      <!-- Guest toggles, drawn by app.js from state.toggles (which ones, their
-           labels, modes and conflicts come from Settings → Guest toggles). -->
+    <!-- Guest toggles, drawn by app.js from state.toggles: a subsection for the pool and
+         one for the hot tub. All stay visible; what can't be used now is greyed out, and
+         the line under its subsection's heading says why. -->
+    <section id="features-card" class="card" aria-labelledby="features-h" hidden>
+      <h2 id="features-h" class="subhead sec-head">Features</h2>
       <div id="toggles" class="toggles"></div>
-      <p class="hint cover-hint" id="cover-hint" hidden>Disabled while cover is closed.</p>
     </section>
 
   </main>
@@ -194,6 +208,10 @@
           <div class="set-sec-head"><h3 id="set-sim-h" class="set-sec-title">Simulator</h3></div>
           <div class="set-body"></div>
         </div>
+        <div id="set-pool" class="set-sec">
+          <div class="set-sec-head"><h3 id="set-pool-h" class="set-sec-title">Your pool</h3></div>
+          <div class="set-body"></div>
+        </div>
         <div id="set-main" class="set-sec">
           <div class="set-sec-head"><h3 id="set-main-h" class="set-sec-title">Main page</h3></div>
           <div class="set-body"><p class="note set-placeholder">Loading…</p></div>
@@ -223,7 +241,7 @@
         </div>
         <div id="set-reset-wrap" class="set-sec" hidden>
           <button id="set-reset" class="btn-secondary btn-danger" type="button">Reset to defaults</button>
-          <p class="note">Puts every setting above back to the server's defaults.</p>
+          <p class="note">Puts every setting above back to the defaults for what your panel reports, and offers setup again.</p>
         </div>
         <div id="qr" class="set-sec">
           <div class="set-sec-head"><h3 id="qr-h" class="set-sec-title">QR codes &amp; sign</h3></div>
@@ -269,7 +287,7 @@
           <div class="qr-gen">
             <label class="field">
               <span class="field-label">Sign title</span>
-              <input id="qr-title" type="text" value="Pool &amp; Spa" autocomplete="off">
+              <input id="qr-title" type="text" placeholder="The page's title" autocomplete="off">
             </label>
             <button id="qr-print" class="btn-primary" type="button">Print sign</button>
           </div>
@@ -291,6 +309,29 @@
           <div id="equip-body" class="equip-body"><p class="note">No status from the panel yet.</p></div>
         </div>
       </section>
+    </div>
+  </dialog>
+
+  <!-- First-run setup (setup.js), also opened from Settings → Your pool. -->
+  <dialog id="setup-dlg" class="sheet settings-sheet setup-dlg" aria-labelledby="setup-h">
+    <div class="sheet-inner settings-inner">
+      <div class="settings-head">
+        <div class="sheet-head">
+          <h2 id="setup-h" class="settings-title" tabindex="-1">Set up your pool</h2>
+          <button id="setup-close" class="sheet-close" type="button" aria-label="Close">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/></svg>
+          </button>
+        </div>
+        <p id="setup-count" class="note setup-count"></p>
+      </div>
+      <div id="setup-body"></div>
+      <div id="setup-actions" class="set-actions">
+        <p id="setup-msg" class="form-msg" role="alert" hidden></p>
+        <div class="set-actions-row">
+          <button id="setup-back" class="btn-secondary" type="button">Back</button>
+          <button id="setup-next" class="btn-primary" type="button">Next</button>
+        </div>
+      </div>
     </div>
   </dialog>
 
@@ -323,7 +364,7 @@
   <dialog id="cold-dlg" class="confirm-dlg" role="alertdialog" aria-labelledby="cold-h" aria-describedby="cold-body">
     <div class="confirm-inner">
       <h2 id="cold-h" class="confirm-h">Maintain turned off</h2>
-      <p id="cold-body" class="confirm-body">Ambient air temp has dropped too low to maintain pool temp.<span id="cold-heat"> Select high heat to maintain temperature.</span></p>
+      <p id="cold-body" class="confirm-body">Ambient air temp has dropped too low to maintain pool temp.<span id="cold-heat"> Select <span id="cold-heat-name">High Heat</span> to maintain temperature.</span></p>
       <form method="dialog" class="confirm-actions">
         <button class="btn-primary" autofocus>OK</button>
       </form>

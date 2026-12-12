@@ -98,18 +98,12 @@ def _mapped(rid: str, label: str, raw: Any, names: dict[str, str]) -> dict[str, 
     return _row(rid, label, f"Unknown ({v})")
 
 
-def pool_covered(home: dict[str, Any] | None) -> bool | None:
-    """True/False from `cover_pool` ("1" covered, "0" uncovered), else None."""
-    v = _text((home or {}).get("cover_pool"))
-    return {"1": True, "0": False}.get(v)
-
-
 def pool_cover(home: dict[str, Any] | None) -> str | None:
     """The cover's position from `cover_pool`: "1" closed, "0" open, "3" partly open
     (all three seen on a real panel with the cover in that position), None when empty
     or missing. Any other value also counts as "partially_open": treating an unknown
-    position as not-open is the safe side (it only disables Spillover and Water
-    Features)."""
+    position as not-open is the safe side (it only locks the guest toggles the owner
+    chose to lock)."""
     v = _text((home or {}).get("cover_pool"))
     if not v:
         return None
@@ -180,11 +174,11 @@ def build(
 
     # ---- pool cover --------------------------------------------------------------
     cover = _text(h.get("cover_pool"))
-    covered = pool_covered(h)
+    position = pool_cover(h)
     group("cover", "Pool cover", [
         # Same reading as the cover lock: any other code counts as partly open.
-        _row("cover", "Pool cover", "Closed (covered)" if covered
-             else "Open (uncovered)" if covered is False
+        _row("cover", "Pool cover", "Closed (covered)" if position == "closed"
+             else "Open (uncovered)" if position == "open"
              else "Partially open" if cover == "3" else f"Partially open ({cover})")
         if cover else None,
     ])
@@ -204,8 +198,10 @@ def build(
                             HEATPUMP_ALERTS.get(alert, f"Code {alert}"), warn=True))
     group("pumps", "Pumps & heat", [
         _mapped("filter_pump", "Filter pump", h.get("pool_pump"), ON_OFF),
-        _mapped("spa_mode", "Spa mode", h.get("spa_pump"), ON_OFF),
-        _mapped("spa_heater", "Spa heater", h.get("spa_heater"), HEATER_STATES),
+        # A pool-only panel still lists a spa heater.
+        *([] if str(h.get("system_type")) == "1" else [
+            _mapped("spa_mode", "Spa mode", h.get("spa_pump"), ON_OFF),
+            _mapped("spa_heater", "Spa heater", h.get("spa_heater"), HEATER_STATES)]),
         _mapped("pool_heater", "Pool heater", h.get("pool_heater"), HEATER_STATES),
         _mapped("solar_heater", "Solar heater", h.get("solar_heater"), HEATER_STATES),
         *hp_rows,

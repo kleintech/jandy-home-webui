@@ -1,11 +1,10 @@
-"""Runtime app configuration: what guests see, their limits, the Hot Tub On/Off
-sequences, the guest toggles and the weather location.
+"""Runtime app configuration: what the pool has, what guests see, their limits, the Hot
+Tub On/Off sequences, the guest toggles and the weather location.
 
-The document (see `AppConfig`) is edited by the owner through `PUT /api/config` and
-kept as JSON at `CONFIG_PATH` (default /data/config.json). With no saved file the
-app runs on defaults built from today's environment variables (SPA_MAX, ...,
-JANDY_*_DEVICE through the backend's device map, WEATHER_*), so a fresh install
-behaves exactly as before this existed.
+The document (see `AppConfig`) is edited by the owner through `PUT /api/config` (the
+setup wizard and the Settings page both write it) and kept as JSON at `CONFIG_PATH`
+(default /data/config.json). With no saved file the app runs on defaults built from
+what the panel reports (see `Detected`). None of it can be set from the environment.
 
 - Saves are atomic (temp file in the same directory, fsync, rename, fsync the
   directory), so a crash or power cut leaves either the old file or the new one.
@@ -27,7 +26,7 @@ import logging
 import os
 import re
 import tempfile
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -54,12 +53,14 @@ class Limits:
     spa_max: int = 103
     # Heat is the LOW pool set point (heat below it), chill the HIGH one (cool above it),
     # and chill must stay at least min_spread above heat.
-    pool_heat_min: int = 82
+    pool_heat_min: int = 75
     pool_heat_max: int = 92
     pool_chill_max: int = 92
     min_spread: int = 5
-    # Pool heat set point, highest while Temp Control is High Heat (gas heater). The
-    # caps above apply in Maintain (heat pump/chiller).
+    # Pools with both a heat pump and a heater only: the highest pool heat set point in
+    # High Heat (the heater); pool_heat_max then applies in Maintain (the heat pump).
+    # With a single heat source pool_heat_max is the only cap. pool_chill_max and
+    # min_spread only matter with a chiller.
     pool_high_heat_max: int = 99
 
 
@@ -73,6 +74,20 @@ class StaleVersion(Exception):
 
 class StorageUnavailable(Exception):
     """CONFIG_PATH can't be written (HTTP 503)."""
+
+
+@dataclass(frozen=True)
+class Detected:
+    """What the last good panel refresh says the pool has. The defaults are for a panel
+    that hasn't answered yet."""
+
+    spa: bool = True
+    heater: bool = True
+    heat_pump: bool = False
+    chill: bool = False
+    cover: bool = False
+    # (key, label, kind) of the aux circuits and OneTouch scenes somebody has named.
+    circuits: tuple[tuple[str, str, str], ...] = ()
 
 
 class _M(BaseModel):
@@ -116,8 +131,23 @@ class LimitsDoc(_M):
         return Limits(**self.model_dump())
 
 
+class EquipmentDoc(_M):
+    """What the pool has, where the panel can't tell or the owner knows better."""
+
+    # Off hides the hot tub even if the panel has spa equipment. On does nothing on a
+    # panel that reports pool only.
+    spa: StrictBool = True
+    # A heater (usually gas) on the panel's Pool Heater / Spa Heater output.
+    heater: StrictBool = True
+    # The light guests control; None = the first one the panel reports.
+    light: str | None = Field(default=None, pattern=KEY_RE)
+    setup_done: StrictBool = True
+    # What guests and Settings call the hot tub.
+    spa_name: Literal["Hot Tub", "Spa"] = "Hot Tub"
+
+
 class TempControlDoc(_M):
-    # Off: guests can't pick High Heat (the gas heater) for the pool. Hot tub High Heat
+    # Off: guests can't use the heater (High Heat) for the pool. Heating the hot tub
     # and the owner's Advanced controls aren't affected.
     pool_high_heat: StrictBool = True
 
@@ -155,6 +185,10 @@ class GuestToggle(_M):
     label: str
     modes: list[Literal["pool", "spa"]]
     conflicts: list[str] = Field(default_factory=list)
+    # Can't be turned on while the panel reports the pool cover closed or partly open.
+    # None: nobody has said (settings from before this existed, or an API client that
+    # left it out); ConfigStore.current() then goes by the names, see cover_locked().
+    lock_when_covered: StrictBool | None = None
 
 
 class WeatherDoc(_M):
@@ -167,6 +201,7 @@ class WeatherDoc(_M):
 
 class AppConfig(_M):
     version: StrictInt = 0
+    equipment: EquipmentDoc = Field(default_factory=EquipmentDoc)
     main_page: MainPage = Field(default_factory=MainPage)
     limits: LimitsDoc
     temp_control: TempControlDoc = Field(default_factory=TempControlDoc)
@@ -202,10 +237,12 @@ def parse(data: Any) -> AppConfig:
         raise ConfigInvalid(f"{_loc(err['loc'])}: {err['msg']}") from None
 
 
-def limit_problems(lim: Limits, names: dict[str, str] | None = None) -> list[str]:
-    """Consistency rules for guest limits (shared with the start-up env check)."""
-    n = names or {k: k for k in ("spa_min", "spa_max", "pool_heat_min", "pool_heat_max",
-                                 "pool_chill_max", "min_spread", "pool_high_heat_max")}
+def limit_problems(lim: Limits, *, chill: bool = True, two_heaters: bool = True) -> list[str]:
+    """Consistency rules for guest limits. The chill rule only counts with a chiller and
+    the High Heat one only with both a heat pump and a heater: those limits aren't used
+    (or shown to the owner) otherwise."""
+    n = {k: f"limits.{k}" for k in ("spa_min", "spa_max", "pool_heat_min", "pool_heat_max",
+                                    "pool_chill_max", "min_spread", "pool_high_heat_max")}
     return [
         msg for bad, msg in [
             (lim.spa_min > lim.spa_max, f"{n['spa_min']} > {n['spa_max']}"),
@@ -213,16 +250,17 @@ def limit_problems(lim: Limits, names: dict[str, str] | None = None) -> list[str
             # heat and chill against itself.
             (lim.min_spread < 1, f"{n['min_spread']} < 1"),
             (lim.pool_heat_min > lim.pool_heat_max, f"{n['pool_heat_min']} > {n['pool_heat_max']}"),
-            (lim.pool_heat_min + lim.min_spread > lim.pool_chill_max,
+            (chill and lim.pool_heat_min + lim.min_spread > lim.pool_chill_max,
              f"{n['pool_heat_min']} + {n['min_spread']} > {n['pool_chill_max']}"),
-            (lim.pool_high_heat_max < lim.pool_heat_max,
+            (two_heaters and lim.pool_high_heat_max < lim.pool_heat_max,
              f"{n['pool_high_heat_max']} < {n['pool_heat_max']}"),
         ] if bad
     ]
 
 
-def check_document(cfg: AppConfig) -> AppConfig:
-    """House rules on a parsed document. Returns it with conflicts made symmetric."""
+def check_document(cfg: AppConfig, *, chill: bool = True, two_heaters: bool = True) -> AppConfig:
+    """House rules on a parsed document (`chill`, `two_heaters`: see limit_problems).
+    Returns it with conflicts made symmetric."""
     lim = cfg.limits
     for name in ("spa_min", "spa_max", "pool_heat_min", "pool_heat_max", "pool_chill_max",
                  "pool_high_heat_max"):
@@ -231,7 +269,7 @@ def check_document(cfg: AppConfig) -> AppConfig:
             raise ConfigInvalid(f"limits.{name}: must be between {PANEL_MIN} and {PANEL_MAX}")
     if not 1 <= lim.min_spread <= PANEL_MAX - PANEL_MIN:
         raise ConfigInvalid(f"limits.min_spread: must be between 1 and {PANEL_MAX - PANEL_MIN}")
-    problems = limit_problems(lim.to_limits(), {k: f"limits.{k}" for k in lim.model_dump()})
+    problems = limit_problems(lim.to_limits(), chill=chill, two_heaters=two_heaters)
     if problems:
         raise ConfigInvalid("; ".join(problems))
 
@@ -296,65 +334,99 @@ def check_document(cfg: AppConfig) -> AppConfig:
 
 # ---- defaults -----------------------------------------------------------------------
 
-DEFAULT_TOGGLES = [  # id (= guest switch role), label, modes, conflicts
-    ("bubbles", "Bubbles", ["spa"], []),
-    ("spillover", "Spillover", ["pool"], ["water_features"]),
-    ("water_features", "Water Features", ["pool"], ["spillover"]),
+# What a circuit is for, from the name its owner gave it on the panel. Only a clear name
+# counts: every panel is wired differently, so a position (aux_2) says nothing, and
+# guessing wrong would hand guests somebody's pool cleaner. First match wins ("Deck
+# Jets" and "Bubblers" are water features, not spa jets).
+CIRCUIT_USES = [
+    ("spillover", re.compile(r"spill", re.I)),
+    ("water_features", re.compile(
+        r"w(a)?te?r ?(fall|feat|ftr)|fountain|sheer|deck ?jet|bubbler|laminar|scupper|cascade|grotto|rain ?curtain",
+        re.I)),
+    ("bubbles", re.compile(r"blower|bubble|\bjets?\b", re.I)),
 ]
+COVER_LOCKED_USES = ("spillover", "water_features")
+# Equipment that shares a name with the water it serves ("Waterfall Pump", "Jet Vac",
+# "Grotto Light"): never offered to guests without the owner asking.
+NOT_FOR_GUESTS = re.compile(
+    r"pump|pmp|heat|htr|clean|vac|sweep|robot|polaris|leaf|light|lite|lamp|\bled\b|valve|vlv|boost|fill|drain|"
+    r"salt|chlor|filter|\boff\b", re.I)
+# The only scene suggested: one whose whole name is the spillover, not "Spillover Party".
+SPILL_SCENE = re.compile(r"(pool |spa )?spill ?(over|way)?( on)?", re.I)
 
 
-def build_defaults(limits: Limits, weather: dict[str, Any], keys: dict[str, str]) -> AppConfig:
-    """Today's behaviour as a document. `keys` is the backend's guest switch -> device
-    key map (JANDY_*_DEVICE resolved against the panel); a guest toggle whose device
-    doesn't resolve is left out, as the old UI hid an unavailable Spillover."""
+def circuit_use(label: str) -> str | None:
+    return next((use for use, rx in CIRCUIT_USES if rx.search(label)), None)
 
-    def key(role: str, fallback: str) -> str:
-        return keys.get(role) or fallback
 
-    def switch(role: str, fallback: str, on: bool) -> dict[str, Any]:
-        k = key(role, fallback)
-        action = "scene" if re.fullmatch(r"onetouch_\d{1,2}", k) else "switch"
-        return {"action": action, "key": k, "on": on}
+def cover_locked(t: GuestToggle, det: Detected) -> bool:
+    """The cover lock of a toggle that has none saved. Before the lock was a setting it
+    followed the Spillover and Water Features circuits, whatever the toggle was called,
+    so the panel's name for the circuit counts too. Until the panel has answered,
+    locked."""
+    if t.lock_when_covered is not None:
+        return t.lock_when_covered
+    if t.id in COVER_LOCKED_USES or not det.circuits:
+        return True
+    names = [t.label, *(label for key, label, _ in det.circuits if key == t.key)]
+    return any(circuit_use(n) in COVER_LOCKED_USES for n in names)
 
-    present = {tid for tid, *_ in DEFAULT_TOGGLES if keys.get(tid)}
-    toggles = [
-        {"id": tid, "key": keys[tid], "label": label, "modes": modes,
-         "conflicts": [c for c in conflicts if c in present]}
-        for tid, label, modes, conflicts in DEFAULT_TOGGLES if tid in present
-    ]
-    lim = {k: getattr(limits, k) for k in ("spa_min", "spa_max", "pool_heat_min", "pool_heat_max",
-                                           "pool_chill_max", "min_spread", "pool_high_heat_max")}
-    # Typed through the model, but not held to check_document's ranges: env limits
-    # already passed the start-up check and are the operator's call.
+
+def suggest_toggles(det: Detected) -> list[dict[str, Any]]:
+    """Guest toggles for the circuits whose panel name says what they are."""
+    out: list[dict[str, Any]] = []
+    for want in ("bubbles", "spillover", "water_features"):
+        for key, label, kind in det.circuits:
+            # A OneTouch scene can switch pumps and heaters; only one named for the
+            # spillover is taken to be just that.
+            if circuit_use(label) != want or NOT_FOR_GUESTS.search(label):
+                continue
+            if kind == "scene" and not SPILL_SCENE.fullmatch(label.strip()):
+                continue
+            if want == "bubbles" and not det.spa:
+                continue
+            same = sum(t["use"] == want for t in out)
+            if same and want != "water_features":
+                continue  # one is clear, two is a guess
+            out.append({
+                "use": want, "key": key, "id": f"{want}_{same + 1}" if same else want,
+                # Spillover and blowers have a name guests know; a water feature has
+                # only the one on the panel.
+                "label": {"bubbles": "Bubbles", "spillover": "Spillover"}.get(want, label[:30].strip()),
+                "modes": ["spa"] if want == "bubbles" else ["pool"],
+                "lock_when_covered": want in COVER_LOCKED_USES,
+            })
+    # Spillover and the water features share the pump's flow: not both at once.
+    for t in out:
+        other = {"spillover": "water_features", "water_features": "spillover"}.get(t["use"])
+        t["conflicts"] = [o["id"] for o in out if o["use"] == other]
+    return [{k: v for k, v in t.items() if k != "use"} for t in out][:MAX_TOGGLES]
+
+
+def build_defaults(limits: Limits, det: Detected) -> AppConfig:
+    """Settings for a pool nobody has set up yet, from what the panel reports."""
+
+    def switch(key: str, on: bool) -> dict[str, Any]:
+        return {"action": "switch", "key": key, "on": on}
+
     return AppConfig.model_validate({
         "version": 0,
+        "equipment": {"spa": True, "heater": det.heater, "light": None, "setup_done": False},
         "main_page": {},
-        "limits": lim,
+        "limits": asdict(limits),
+        # The heater step is skipped on a pool without one (PoolService.set_mode).
         "hot_tub_on": [
             # Pump first: spa mode moves the valves, and the heater needs flow.
-            switch("filter_pump", "pool_pump", True),
-            switch("spa_mode", "spa_pump", True),
+            switch("pool_pump", True),
+            switch("spa_pump", True),
             # The guest cap applies to whatever is already on the panel too.
             {"action": "spa_setpoint_max", "value": limits.spa_max},
-            switch("spa_heater", "spa_heater", True),
+            switch("spa_heater", True),
         ],
-        "hot_tub_off": [
-            switch("spa_heater", "spa_heater", False),
-            switch("spa_mode", "spa_pump", False),
-        ],
-        "guest_toggles": toggles,
-        "weather": weather,
+        "hot_tub_off": [switch("spa_heater", False), switch("spa_pump", False)],
+        "guest_toggles": suggest_toggles(det),
+        "weather": {},
     })
-
-
-def weather_from_env() -> dict[str, Any]:
-    from . import weather
-
-    cfg = weather.Config.from_env()
-    if cfg is None:
-        return {"zip": None, "country": (os.environ.get("WEATHER_COUNTRY") or "us").lower(),
-                "lat": None, "lon": None, "label": os.environ.get("WEATHER_LABEL") or ""}
-    return {"zip": cfg.zip, "country": cfg.country, "lat": cfg.lat, "lon": cfg.lon, "label": cfg.label}
 
 
 # ---- store --------------------------------------------------------------------------
@@ -366,23 +438,29 @@ def public(cfg: AppConfig) -> dict[str, Any]:
 class ConfigStore:
     """The live config. `path=None` keeps it in memory only (tests, embedding)."""
 
-    def __init__(self, path: str | Path | None = None, limits: Limits | None = None,
-                 weather: dict[str, Any] | None = None) -> None:
+    def __init__(self, path: str | Path | None = None, limits: Limits | None = None) -> None:
         self.path = Path(path) if path else None
-        self.env_limits = limits or Limits()
-        self.env_weather = weather if weather is not None else weather_from_env()
+        self.default_limits = limits or Limits()
         self._saved: AppConfig | None = None
         self._defaults: AppConfig | None = None
+        # Sections still good in a settings file that is otherwise invalid.
+        self._kept: dict[str, Any] = {}
         self.version = 0
         self._load()
 
     @classmethod
-    def from_env(cls, limits: Limits) -> ConfigStore:
-        return cls(os.environ.get("CONFIG_PATH") or DEFAULT_PATH, limits)
+    def from_env(cls) -> ConfigStore:
+        return cls(os.environ.get("CONFIG_PATH") or DEFAULT_PATH)
 
     @property
     def saved(self) -> bool:
         return self._saved is not None
+
+    @property
+    def light_key(self) -> str | None:
+        """The owner's light, if they picked one. Doesn't build the defaults, so it can
+        be asked before the panel has answered."""
+        return self._saved.equipment.light if self._saved else None
 
     def _load(self) -> None:
         if self.path is None:
@@ -390,27 +468,52 @@ class ConfigStore:
         try:
             raw = self.path.read_text(encoding="utf-8")
         except FileNotFoundError:
-            log.info("no saved settings at %s; using defaults from the environment", self.path)
+            log.info("no saved settings at %s; using defaults from the panel", self.path)
             return
         except OSError as exc:
             log.error("can't read settings %s (%s); using defaults", self.path, exc)
             return
+        doc: Any = None
         try:
-            cfg = check_document(parse(json.loads(raw)))
+            doc = json.loads(raw)
+            # The panel hasn't answered yet, so a limit it makes irrelevant (chill
+            # without a chiller) must not throw away everything the owner saved.
+            cfg = check_document(parse(doc), chill=False, two_heaters=False)
         except (ValueError, ConfigInvalid) as exc:
             # The next save replaces the file.
             log.error("ignoring invalid settings file %s (%s); using defaults", self.path, exc)
+            self._keep_sections(doc)
             return
         self._saved = cfg
         self.version = cfg.version
 
-    def current(self, keys: dict[str, str]) -> AppConfig:
-        """The live document. Defaults depend on which devices the panel resolved,
-        so they are rebuilt; when they change the version moves, which tells pages
-        to refetch."""
+    def _keep_sections(self, doc: Any) -> None:
+        """One bad field (a hand edit) must not bring back a heater the owner said isn't
+        there, or temperatures they ruled out: keep the sections that are fine."""
+        for name, model in (("equipment", EquipmentDoc), ("limits", LimitsDoc), ("temp_control", TempControlDoc)):
+            if not isinstance(doc, dict) or name not in doc:
+                continue
+            try:
+                section = model.model_validate(doc[name])
+                base = build_defaults(self.default_limits, Detected())
+                check_document(base.model_copy(update={name: section}), chill=False, two_heaters=False)
+            except (ValueError, ConfigInvalid):
+                continue
+            if isinstance(section, EquipmentDoc):
+                section.setup_done = False  # the rest is gone: offer setup
+            self._kept[name] = section
+        if self._kept:
+            log.warning("kept from that file: %s", ", ".join(self._kept))
+
+    def current(self, det: Detected) -> AppConfig:
+        """The live document. Defaults depend on what the panel reports, so they are
+        rebuilt; when they change the version moves, which tells pages to refetch."""
         if self._saved is not None:
-            return self._saved
-        d = build_defaults(self.env_limits, self.env_weather, keys)
+            if all(t.lock_when_covered is not None for t in self._saved.guest_toggles):
+                return self._saved
+            return self._saved.model_copy(update={"guest_toggles": [
+                t.model_copy(update={"lock_when_covered": cover_locked(t, det)}) for t in self._saved.guest_toggles]})
+        d = build_defaults(self.default_limits, det).model_copy(update=self._kept)
         if self._defaults is None or public(d) != public(self._defaults):
             if self._defaults is not None:
                 self.version += 1
@@ -438,6 +541,7 @@ class ConfigStore:
                 raise StorageUnavailable(STORAGE_DETAIL) from exc
         self._saved = None
         self._defaults = None
+        self._kept = {}
         self.version += 1
 
     def _write(self, cfg: AppConfig) -> None:

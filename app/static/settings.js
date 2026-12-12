@@ -270,7 +270,7 @@
   function buildSign() {
     var u = urlPayload();
     var w = wifiPayload();
-    $("ps-title").textContent = titleIn.value.trim() || "Pool & Spa";
+    $("ps-title").textContent = titleIn.value.trim() || document.title;
     var wifiFig = $("ps-wifi");
     var wifiCode = $("ps-wifi-code");
     wifiCode.textContent = "";
