@@ -1512,6 +1512,7 @@
 
   function renderSettings(force) {
     renderOwnerBox($('set-owner'), 'set');
+    renderSim();
     const sig = JSON.stringify([cfg && cfg.version, baseVersion, editable(), ownerIn(), cfgFull, devSig(), !!cfg]);
     if (force || sig !== formSig) {
       formSig = sig;
@@ -1519,6 +1520,88 @@
     } else {
       updateActions();
     }
+  }
+
+  // ----- simulator (mock backend only; applies right away, not part of Save) -----
+  const SIM_COVERS = [['open', 'Open'], ['partially_open', 'Partially open'], ['closed', 'Closed']];
+  const SIM_AIR_MIN = -20;
+  const SIM_AIR_MAX = 120;
+  const simBox = $('set-sim');
+  let simUi = null;
+  let simNext = null;        // changes not sent yet
+  let simBusy = false;
+  let simTimer = null;
+
+  function simMsg(text) {
+    simUi.msg.textContent = text;
+    simUi.msg.hidden = !text;
+  }
+
+  function simChange(change, delay) {
+    simNext = { ...simNext, ...change };
+    simMsg('');
+    clearTimeout(simTimer);
+    simTimer = setTimeout(sendSim, delay);
+    renderSim();
+  }
+
+  /** One request at a time; changes made meanwhile go in the next one. */
+  async function sendSim() {
+    if (simBusy || !simNext) return;
+    const body = simNext;
+    simNext = null;
+    simBusy = true;
+    try {
+      const s = await req('POST', '/api/simulator', body, POST_TIMEOUT_MS);
+      simUi.shown = s.simulator;
+      simUi.at = performance.now();
+      App.refresh();
+    } catch (e) {
+      if (e.status === 401 || e.status === 403) ownerLost(e.status);
+      else simMsg(`Couldn't change it: ${e.message}`);
+    }
+    simBusy = false;
+    renderSim();
+    if (simNext) { clearTimeout(simTimer); sendSim(); }
+  }
+
+  function buildSim() {
+    const air = stepper({ fid: 'sim:air', min: SIM_AIR_MIN, max: SIM_AIR_MAX, enabled: true, label: 'Air temperature',
+      onChange: (v) => {
+        if (isInt(v) && v >= SIM_AIR_MIN && v <= SIM_AIR_MAX) { simChange({ air_temp: v }, 500); return; }
+        clearTimeout(simTimer);
+        if (simNext) delete simNext.air_temp;
+        simMsg(`Enter a whole number from ${SIM_AIR_MIN} to ${SIM_AIR_MAX}.`);
+      } });
+    const covers = SIM_COVERS.map(([v, label]) => h('button', {
+      type: 'button', class: 'seg', 'data-fid': 'sim:cover:' + v, 'data-cover': v, onclick: () => simChange({ cover: v }, 0),
+    }, label));
+    simUi = { air, covers, msg: h('p', { class: 'form-msg', role: 'alert', hidden: true }), shown: null, at: -Infinity };
+    simBox.querySelector('.set-body').append(
+      h('p', { class: 'note', text: 'This is a pretend pool. Changes apply right away and go back to normal when the server restarts.' }),
+      h('div', { class: 'adv-field' }, h('span', { class: 'field-label', text: 'Pool cover' }),
+        h('div', { class: 'segmented adv-seg sim-cover', role: 'group', 'aria-label': 'Pool cover' }, covers)),
+      h('div', { class: 'sp-row' }, h('span', { class: 'sp-row-label' }, h('span', { class: 'sp-name', text: `Air temperature (${unit()})` })), air),
+      simUi.msg);
+  }
+
+  function renderSim() {
+    const s = App.state();
+    simBox.hidden = !(s && s.simulator);
+    if (simBox.hidden) return;
+    if (!simUi) buildSim();
+    // A poll sent before our last change still has the old values.
+    if (!simUi.shown || s.fetchedAt >= simUi.at) simUi.shown = s.simulator;
+    if (!ownerIn()) { simNext = null; clearTimeout(simTimer); simMsg(''); }
+    const v = { ...simUi.shown, ...simNext };
+    for (const b of simUi.covers) {
+      b.setAttribute('aria-pressed', String(b.dataset.cover === v.cover));
+      b.disabled = !ownerIn();
+    }
+    for (const n of simUi.air.children) n.disabled = !ownerIn();
+    const input = simUi.air.querySelector('input');
+    // Never under someone typing, nor while a newer value is on its way.
+    if (document.activeElement !== input && !simBusy && !simNext && simUi.msg.hidden) input.value = String(v.air_temp);
   }
 
   // ----- save / discard / reset -----
