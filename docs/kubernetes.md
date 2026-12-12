@@ -7,10 +7,10 @@ PersistentVolumeClaim `pvc.yaml` for saved Settings) written for the author's ho
 
 | File | Change |
 |---|---|
-| `k8s/kustomization.yaml` | `images:` name and `newTag`: where you push the image |
+| `k8s/kustomization.yaml` | under `images:`, keep `name:` (it's what gets replaced), add `newName: <registry>/jandy-home-webui` and set `newTag` |
 | `k8s/ingress.yaml` | `ingressClassName`, hosts, and TLS (`secretName` if you don't have a default certificate) |
 | `k8s/short-name.yaml` | the short LAN name (`http://pool/` redirects to the HTTPS host) and its target; Traefik-only, so remove it from `kustomization.yaml` otherwise |
-| `k8s/configmap.yaml` | polling and where settings are saved (never the owner PIN or secret: this file is in git) |
+| `k8s/configmap.yaml` | delete the `SPA_*`, `POOL_*` and `JANDY_*_DEVICE` keys: they're for the older image the author still runs, and do nothing in this version (never the owner PIN or secret: this file is in git) |
 | `k8s/pvc.yaml` | `storageClassName`, if you don't want the cluster's default StorageClass |
 
 Then build, push and apply:
@@ -50,7 +50,8 @@ kubectl -n pool rollout restart deploy/pool
   there anyway because `local-path` creates its directories mode 0777. On another
   provisioner, check that the pod can write `/data` (Save says "Settings storage isn't
   available" if not). The PVC is annotated so Argo CD never prunes or deletes it.
-- **`deploy/dev/` is an overlay that always runs the mock backend.** It never loads the
+- **`deploy/dev/` is an overlay that always runs the mock backend.** Change its host, and set
+  `name:` under `images:` to your `newName` (otherwise the tag below is never filled in). It never loads the
   iAqualink Secret and forces `JANDY_BACKEND=mock`, so you can try changes without touching the pool:
   `kubectl kustomize deploy/dev | sed "s/:dev-image-tag/:<tag>/" | kubectl -n <dev-ns> apply -f -`
   The owner features and the Simulator are read-only there unless you create an optional
@@ -68,7 +69,8 @@ kubectl -n pool rollout restart deploy/pool
 `deploy/mocks/` runs four pretend pools side by side, one for each kind in
 [`MOCK_POOL`](../README.md#configuration-reference), for trying setup and the page on pools
 you don't have. They share one image and one dev namespace, never load the iAqualink Secret,
-and forget everything when their pod is replaced.
+and forget everything when their pod is replaced. They're built on `deploy/dev`, so make the
+changes above there first, then set the host in each `deploy/mocks/*/kustomization.yaml`.
 
 ```bash
 kubectl -n <dev-ns> create secret generic pool-mocks-owner \

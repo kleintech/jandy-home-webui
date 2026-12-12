@@ -185,6 +185,9 @@ def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate |
             # Edited from the guest copy (no weather location): saving it would
             # wipe the location.
             raise HTTPException(409, "Settings were loaded before unlocking; reload them")
+        if isinstance(body, dict) and "equipment" not in body:
+            # A page from before it existed: saving that would forget the owner's answers.
+            raise HTTPException(409, "This page is out of date; reload it")
         version = body.get("version") if isinstance(body, dict) else None
         if type(version) is not int:
             raise HTTPException(422, "version: required (the version of the settings being edited)")
@@ -192,8 +195,11 @@ def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate |
             raise HTTPException(409, config_store.STALE_DETAIL)
         try:
             cfg = config_store.parse(body)
+            # Until the panel has answered, any of it may be there: all rules count.
+            seen = s.updated_at is not None
             cfg = config_store.check_document(
-                cfg, chill=s.detected.chill, two_heaters=s.detected.heat_pump and cfg.equipment.heater)
+                cfg, chill=s.detected.chill or not seen,
+                two_heaters=(s.detected.heat_pump or not seen) and cfg.equipment.heater)
             s.check_config_devices(cfg)
         except config_store.ConfigInvalid as exc:
             raise HTTPException(422, str(exc)) from exc

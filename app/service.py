@@ -180,7 +180,7 @@ class PoolService:
 
     async def _refresh(self) -> Snapshot:
         self._last_refresh = time.monotonic()
-        self.backend.light_key = self.config.light_key
+        self._follow_light()
         try:
             snap = await self.backend.refresh()
         except StaleData:
@@ -197,11 +197,28 @@ class PoolService:
             self._detect()
         return self.snap
 
+    def _follow_light(self) -> None:
+        """Use the light picked in Settings. When that is another light than before, what
+        we last sent to the old one says nothing about it (only called with a refresh,
+        so never in the middle of a command)."""
+        if self.backend.light_key == self.config.light_key:
+            return
+        was = self._switch_keys().get("light")
+        self.backend.light_key = self.config.light_key
+        now = self._switch_keys().get("light")
+        if now != was:
+            self._commanded.pop("light", None)
+            pending = self._dev_commanded.get(now) if now else None
+            if pending:
+                self._commanded["light"] = pending
+
     def _detect(self) -> None:
         s, devices = self.snap, self._devices()
         self.detected = Detected(
             spa=s.spa_present, heater=s.heater_present, heat_pump=HEATPUMP_KEY in devices,
-            chill=s.pool_chill_set is not None, cover=s.pool_cover is not None,
+            chill=s.pool_chill_set is not None,
+            # Stays: a cover that stops reporting hasn't gone (see _cover_state).
+            cover=s.pool_cover is not None or self.detected.cover,
             circuits=tuple((k, d["label"], d["kind"]) for k, d in devices.items()
                            if d["kind"] in ("aux", "scene") and not d.get("placeholder") and d["label"] != k))
 
@@ -298,9 +315,8 @@ class PoolService:
 
     def config_changed(self) -> None:
         """Settings were just saved or reset. Picking another light makes the last
-        reading (and the settle overlay) describe the wrong one: read again."""
+        reading describe the wrong one: read again."""
         if self.config.light_key != self.backend.light_key:
-            self._commanded.pop("light", None)
             self._last_refresh = float("-inf")
 
     # What the pool has: the panel's reading, and the owner's word from setup.
@@ -309,11 +325,23 @@ class PoolService:
         return self.detected.spa and self.app_config().equipment.spa
 
     def has_heater(self) -> bool:
-        return self.app_config().equipment.heater
+        return self.detected.heater and self.app_config().equipment.heater
+
+    def _heater_here(self, spa: bool) -> bool:
+        """There is a heater for this mode: a panel can have an output for only one."""
+        return self.has_heater() and ("spa_heater" if spa else "pool_heater") in self._switch_keys()
 
     @property
     def limits(self) -> Limits:
-        return self.app_config().limits.to_limits()
+        """The owner's limits. Ones saved before the panel showed its chiller or heat
+        pump may contradict each other there; widen the upper ones just enough that the
+        page never offers a range the server would refuse."""
+        lim = self.app_config().limits.to_limits()
+        if self.detected.chill:
+            heat_min = min(lim.pool_heat_min, PANEL_MAX - lim.min_spread)
+            lim = replace(lim, pool_heat_min=heat_min,
+                          pool_chill_max=max(lim.pool_chill_max, heat_min + lim.min_spread))
+        return lim
 
     def _devices(self) -> dict[str, dict[str, Any]]:
         return (self.snap.advanced or {}).get("devices") or {}
@@ -432,8 +460,13 @@ class PoolService:
 
     def _cover_blocks(self, t: GuestToggle) -> str | None:
         """The cover state that keeps this toggle from being turned on, or None."""
-        c = self.snap.pool_cover
-        return c if t.lock_when_covered and c in ("closed", "partially_open") else None
+        c = self._cover_state()
+        return c if t.lock_when_covered and c in ("closed", "partially_open", "unknown") else None
+
+    def _cover_state(self) -> str | None:
+        """None on a pool without a cover; "unknown" when the panel has reported one but
+        this reading leaves it blank."""
+        return self.snap.pool_cover or ("unknown" if self.detected.cover else None)
 
     # ---- temp control --------------------------------------------------------------
 
@@ -498,7 +531,7 @@ class PoolService:
 
     def _pool_high_heat_allowed(self) -> bool:
         """May guests use the heater for the pool: there is one, and the owner lets them."""
-        return self.has_heater() and self.app_config().temp_control.pool_high_heat
+        return self._heater_here(spa=False) and self.app_config().temp_control.pool_high_heat
 
     def temp_labels(self) -> dict[str, str]:
         """What guests call each setting. With one heat source there is nothing to tell
@@ -517,7 +550,7 @@ class PoolService:
         if not spa and self.detected.heat_pump:
             on.append("maintain")
         # A heater that is already on still shows, so it can be seen and turned off.
-        if (self.has_heater() if spa else self._pool_high_heat_allowed()) or self.temp_control_setting() == "high_heat":
+        if (self._heater_here(spa) if spa else self._pool_high_heat_allowed()) or self.temp_control_setting() == "high_heat":
             on.append("high_heat")
         return ["off", *on] if on else []
 
@@ -607,6 +640,9 @@ class PoolService:
         for n in ons:
             if n not in keys:
                 raise RuleError(f"{ROLE_LABELS[n]} isn't on the controller")
+            # Settings may have been saved while the others were being switched off.
+            if not (self.has_heater() if spa else self._pool_high_heat_allowed()):
+                raise RuleError("the heater was just turned off in Settings")
             await self._ensure(n, True)  # type: ignore[arg-type]
 
     async def set_temp_control(self, setting: str, mode: str | None = None) -> dict[str, Any]:
@@ -618,8 +654,8 @@ class PoolService:
             if mode is not None and (mode == "spa") != spa:
                 raise RuleError(f"the {'hot tub' if spa else 'pool'} is on now; check the page and try again")
             name = self.temp_labels()[setting]
-            if setting == "high_heat" and not self.has_heater():
-                raise RuleError("this pool has no heater")
+            if setting == "high_heat" and not self._heater_here(spa):
+                raise RuleError(f"this {'hot tub' if spa else 'pool'} has no heater")
             if setting == "high_heat" and not spa and not self._pool_high_heat_allowed():
                 raise RuleError(f"{name} is turned off for the pool")
             if setting == "maintain":
@@ -666,7 +702,7 @@ class PoolService:
 
     def state(self) -> dict[str, Any]:
         cfg = self.app_config()
-        s, lim = self.snap, cfg.limits.to_limits()
+        s, lim = self.snap, self.limits
         chill_supported = s.pool_chill_set is not None
         return {
             "connected": s.connected,
@@ -707,8 +743,8 @@ class PoolService:
                 **self._high_heat_limits(lim, chill_supported),
                 "min_spread": lim.min_spread,
                 "chill_supported": chill_supported,
-                # "closed" | "partially_open" | "open" | None (no cover reported).
-                "cover": s.pool_cover,
+                # "closed" | "partially_open" | "open" | "unknown" | None (no cover).
+                "cover": self._cover_state(),
             },
             "temp_control": self.temp_control_state(),
             # Mock backend only (the key is absent on a real pool): what Settings >
@@ -917,10 +953,15 @@ class PoolService:
             if not self.has_spa() and not (mode == "pool" and self.snap.spa_mode):
                 raise RuleError("this pool has no hot tub")
             steps, lim = list(getattr(cfg, seq)), cfg.limits.to_limits()
-            if not self.has_heater():
-                # Never light a heater the owner says isn't there (turning one off is fine).
-                steps = [st for st in steps if not (isinstance(st, SwitchStep) and st.on
-                                                    and st.key in ("spa_heater", "pool_heater"))]
+            here = self._switch_keys()
+
+            def skip(st) -> bool:
+                """Never light a heater the owner says isn't there (turning one off is
+                fine), and leave out one the panel has no output for."""
+                return (isinstance(st, SwitchStep) and st.key in ("spa_heater", "pool_heater")
+                        and (st.key not in here or (st.on and not self.has_heater())))
+
+            steps = [st for st in steps if not skip(st)]
             n = len(steps)
             for i, st in enumerate(steps, 1):
                 problem = self._step_problem(st)
@@ -944,6 +985,8 @@ class PoolService:
                         log.warning("%s: no usable state after step %d (%s)", name, i - 1, prev)
                         raise RuleError(f"{name} stopped after step {i - 1} of {n} ({prev}): the "
                                         "controller didn't report its state; the steps after it weren't run")
+                    if skip(st):
+                        continue  # Settings were saved meanwhile: the heater is gone
                     what = self.describe_step(st)
                     problem = self._step_problem(st)  # the panel may have changed meanwhile
                     if problem:
@@ -1049,7 +1092,7 @@ class PoolService:
             # Limits read under the lock, after the refresh: a settings save that
             # landed while this request queued applies to it.
             lim = self.limits
-            if not self.has_spa():
+            if not self.has_spa() and not self.snap.spa_mode:  # running: it can be turned down
                 raise RuleError("this pool has no hot tub")
             if not lim.spa_min <= temp <= lim.spa_max:
                 raise RuleError(f"spa temperature must be between {lim.spa_min} and {lim.spa_max}")
@@ -1061,7 +1104,8 @@ class PoolService:
     async def set_pool_setpoints(self, heat: int, chill: int | None) -> dict[str, Any]:
         async def action() -> None:
             lim = self.limits  # under the lock, after the refresh (see set_spa_setpoint)
-            if not self.has_heater() and not self.detected.heat_pump:
+            # A heater that is running anyway can still be turned down.
+            if not self.has_heater() and not self._can_set_temp():
                 raise RuleError("this pool has no heater")
             heat_max, chill_max = lim.pool_heat_max, lim.pool_chill_max
             if not self.snap.spa_mode and self.temp_control_setting() == "high_heat":
@@ -1108,7 +1152,8 @@ class PoolService:
             if on:
                 cover = self._cover_blocks(t)
                 if cover:
-                    raise RuleError(f"{t.label} is disabled while the cover is {cover.replace('_', ' ')}")
+                    raise RuleError(f"{t.label} is disabled: the panel isn't reporting the cover" if cover == "unknown"
+                                    else f"{t.label} is disabled while the cover is {cover.replace('_', ' ')}")
                 for cid in t.conflicts:
                     other = cfg.toggle(cid)
                     if other is not None and self._key_on(other.key):

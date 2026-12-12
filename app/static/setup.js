@@ -26,12 +26,13 @@
 
   let draft = null;      // the settings being edited
   let version = null;    // the version they were loaded from
-  let spaMaxWas = null;  // their highest spa set point
+  let limitsWas = null;  // their limits
   let panel = null;      // GET /api/advanced: the panel's devices
   let picks = [];        // one per circuit guests could get: { key, name, use, toggle, unnamed }
   let step = 0;
   let loading = false;
   let saving = false;
+  let tapsFrom = 0;      // ignore taps until then: the button under the finger just changed
   let loadSeq = 0;
 
   const facts = () => O.facts(draft && draft.equipment);
@@ -73,9 +74,9 @@
     return [
       note(O.foundText(f)),
       f.panelSpa ? choice('spa', 'Does it have a hot tub?', 'No hides everything about the hot tub.') : null,
-      choice('heater', f.heatPump ? 'Is there a heater besides the heat pump?' : 'Does it have a heater?',
+      f.panelHeater ? choice('heater', f.heatPump ? 'Is there a heater besides the heat pump?' : 'Does it have a heater?',
         f.heatPump ? 'Usually a gas heater. The panel can\'t always tell whether one is there.'
-          : 'Usually gas, switched by the panel. The panel can\'t always tell whether one is there.'),
+          : 'Usually gas, switched by the panel. The panel can\'t always tell whether one is there.') : null,
       lights.length > 1 ? h('label', { class: 'field' }, h('span', { class: 'field-label', text: 'Which light can guests control?' }),
         O.select({ onchange: (e) => { eq.light = e.currentTarget.value; } },
           lights.map((l) => [l.key, l.label || l.key]), eq.light || lights[0].key)) : null,
@@ -90,16 +91,18 @@
       const box = check(p.name, p.use, (on) => { p.use = on; render('pick-' + p.key); }, { 'data-fid': 'pick-' + p.key });
       box.classList.add('setup-pick');
       return h('li', { class: 'tg-card' }, box,
+        p.missing ? [note('This is no longer on the panel. Untick it to remove it.'), errSlot('gone-' + p.key)] : null,
+        !f.spa && !t.modes.includes('pool') ? note('Only shown in hot tub mode, so guests won\'t see it.') : null,
         p.kind === 'scene' ? note('A OneTouch scene: guests could run everything it switches.') : null,
         p.use ? [
           h('label', { class: 'field' }, h('span', { class: 'field-label', text: 'Name guests see' }),
             h('input', { type: 'text', maxlength: '30', autocomplete: 'off', value: t.label,
               oninput: (e) => { t.label = e.currentTarget.value; } }), errSlot('name-' + p.key)),
-          f.spa ? h('div', { class: 'chk-group chk-inline', role: 'group', 'aria-label': `${name()}: shown in` },
+          p.missing ? null : showModes(t) ? h('div', { class: 'chk-group chk-inline', role: 'group', 'aria-label': `${name()}: shown in` },
             [['pool', 'In pool mode'], ['spa', 'In hot tub mode']].map(([m, label]) => check(label, t.modes.includes(m), (on) => {
               t.modes = ['pool', 'spa'].filter((x) => (x === m ? on : t.modes.includes(x)));
             }))) : null,
-          f.spa ? errSlot('modes-' + p.key) : null,
+          showModes(t) ? errSlot('modes-' + p.key) : null,
           f.cover ? check('Lock when covered', t.lock_when_covered, (on) => { t.lock_when_covered = on; }) : null,
         ] : null);
     };
@@ -119,12 +122,16 @@
   }
   let moreOpen = false;
 
+  /** Pool / hot tub mode matters with a hot tub, or for a toggle that is only in that mode. */
+  const showModes = (t) => facts().spa || !t.modes.includes('pool');
+
   function checkSwitches() {
     const errs = {};
     const used = picks.filter((p) => p.use);
     for (const p of used) {
       if (!O.squash(p.toggle.label)) errs['name-' + p.key] = 'Give it a name.';
-      if (facts().spa && !p.toggle.modes.length) errs['modes-' + p.key] = 'Pick at least one.';
+      if (p.missing) errs['gone-' + p.key] = 'Untick it: guests can\'t use a circuit the panel doesn\'t have.';
+      if (!p.toggle.modes.length) errs['modes-' + p.key] = 'Pick at least one.';
     }
     if (used.length > O.MAX_TOGGLES) errs.picks = `At most ${O.MAX_TOGGLES}.`;
     return errs;
@@ -154,11 +161,15 @@
     const w = draft.weather;
     const field = (k, label, extra) => h('label', { class: 'field' }, h('span', { class: 'field-label', text: label }),
       h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', value: w[k] || '', ...extra,
-        oninput: (e) => { w[k] = e.currentTarget.value.trim() || (k === 'zip' ? null : ''); } }), errSlot('weather.' + k));
+        oninput: (e) => {
+          w[k] = e.currentTarget.value.trim() || (k === 'zip' ? null : '');
+          if (k === 'zip') w.lat = w.lon = null;   // they would win over the zip
+        } }), errSlot('weather.' + k));
     return [
-      note('For the forecast at the top of the page. Only you can see it here. Leave the zip code empty for no weather.'),
+      note('For the forecast at the top of the page. Leave the zip code empty for no weather.' + O.coordsNote(w)),
       field('zip', 'Zip or postal code', { maxlength: '10' }),
       field('country', 'Country (two letters)', { maxlength: '2', autocapitalize: 'none' }),
+      field('label', 'Name guests see (optional)', { maxlength: '40', placeholder: 'The town' }),
     ];
   }
 
@@ -182,7 +193,8 @@
   // ---------- drawing ----------
   /** Redraw the current step; `fid` gets the focus back. */
   function render(fid) {
-    const ready = O.unlocked() && connected() && draft && panel;
+    // Once read, the panel isn't needed again until Save: a short outage loses nothing.
+    const ready = O.unlocked() && draft && panel;
     const list = ready ? steps() : [];
     step = Math.min(step, Math.max(0, list.length - 1));
     const cur = list[step];
@@ -218,6 +230,7 @@
   function go(d) {
     say('');
     step += d;
+    tapsFrom = Date.now() + 400;
     render();
     body.closest('dialog').scrollTop = 0;
     title.focus({ preventScroll: true });
@@ -232,6 +245,11 @@
     const taken = new Map(draft.guest_toggles.map((t) => [t.key, t]));
     // What guests have now comes first, in its order, then the rest of the panel.
     const order = (d) => { const i = draft.guest_toggles.findIndex((t) => t.key === d.key); return i < 0 ? Infinity : i; };
+    // Saved for a circuit that has since gone. Lights aren't listed here but are fine.
+    const here = new Set([...items, ...(panel.lights || []),
+      ...(panel.switches || []).flatMap((g) => g.items || [])].map((d) => d.key));
+    const gone = draft.guest_toggles.filter((t) => !here.has(t.key))
+      .map((t) => ({ key: t.key, name: t.label || t.key, kind: 'gone', use: true, missing: true, unnamed: false, toggle: O.clone(t) }));
     return items.map((d) => {
       const name = d.label || d.key;
       const t = taken.get(d.key);
@@ -240,9 +258,9 @@
         // "Aux3", "Aux V1", "Extra Aux", "OneTouch 4": the panel's own names for a slot.
         unnamed: !!d.placeholder || name === d.key || /^(aux ?[b-d]?\d+|extra aux|onetouch ?\d+)$/i.test(name.trim()),
         toggle: t ? O.clone(t) : { id: '', key: d.key, label: name.slice(0, 30).trim(), modes: spa ? ['pool', 'spa'] : ['pool'],
-          conflicts: [], lock_when_covered: false },
+          conflicts: [], lock_when_covered: facts().cover },
       };
-    }).sort((a, b) => (order(a) === order(b) ? 0 : order(a) - order(b)));
+    }).concat(gone).sort((a, b) => (order(a) === order(b) ? 0 : order(a) - order(b)));
   }
 
   async function load() {
@@ -261,37 +279,45 @@
       draft = O.clone(cfg);
       delete draft.version;
       panel = adv;
-      spaMaxWas = draft.limits.spa_max;
+      limitsWas = O.clone(draft.limits);
       picks = buildPicks();
     } catch (e) {
       if (seq !== loadSeq) return;
       if (e.status === 401 || e.status === 403) O.ownerLost(e.status);
       loadErr = `Couldn't read the panel: ${e.message}`;
     } finally {
-      if (seq === loadSeq) { loading = false; render(); }
+      if (seq === loadSeq) {
+        loading = false;
+        render();
+        // The PIN form (or Try again) that had the focus is gone.
+        if (document.activeElement === document.body) title.focus({ preventScroll: true });
+      }
     }
   }
 
   // ---------- saving ----------
-  /** The guest toggles chosen, on top of any the list can't show (a light, say). */
+  /** The guest toggles chosen, with any the list can't show (a light, say). */
   function chosenToggles(f) {
-    const shown = new Set(picks.map((p) => p.key));
-    const out = draft.guest_toggles.filter((t) => !shown.has(t.key)).map(O.clone);
-    const ids = new Set(out.map((t) => t.id));
+    const byId = new Map(picks.filter((p) => p.toggle.id).map((p) => [p.toggle.id, p]));
     const used = picks.filter((p) => p.use);
-    for (const p of used) if (p.toggle.id) ids.add(p.toggle.id);
-    for (const p of used) {
+    const ids = new Set(draft.guest_toggles.map((t) => t.id));
+    const out = [];
+    // The saved ones keep their order, then the new ones.
+    for (const t of draft.guest_toggles) {
+      const p = byId.get(t.id);
+      if (!p) out.push(O.clone(t));
+      else if (p.use) out.push({ ...O.clone(p.toggle), label: O.squash(p.toggle.label) });
+    }
+    for (const p of used.filter((x) => !x.toggle.id)) {
       const t = { ...O.clone(p.toggle), label: O.squash(p.toggle.label) };
-      if (!t.id) {
-        const base = O.slug(t.label) || 'toggle';
-        t.id = base;
-        for (let n = 2; ids.has(t.id); n += 1) t.id = `${base.slice(0, 27)}_${n}`;
-        ids.add(t.id);
-      }
+      const base = O.slug(t.label) || 'toggle';
+      t.id = base;
+      for (let n = 2; ids.has(t.id); n += 1) t.id = `${base.slice(0, 27)}_${n}`;
+      ids.add(t.id);
       if (!f.spa) t.modes = ['pool'];
       out.push(t);
     }
-    for (const t of out) t.conflicts = (t.conflicts || []).filter((id) => ids.has(id) && out.some((o) => o.id === id));
+    for (const t of out) t.conflicts = (t.conflicts || []).filter((id) => out.some((o) => o.id === id));
     return out;
   }
 
@@ -301,8 +327,9 @@
     doc.version = version;
     doc.equipment.setup_done = true;
     doc.guest_toggles = chosenToggles(f);
+    O.keepHiddenLimits(doc.limits, limitsWas, f);
     // The Hot Tub On step that caps the set point follows the limit it was made from.
-    for (const s of doc.hot_tub_on) if (s.action === 'spa_setpoint_max' && s.value === spaMaxWas) s.value = doc.limits.spa_max;
+    for (const s of doc.hot_tub_on) if (s.action === 'spa_setpoint_max' && s.value === limitsWas.spa_max) s.value = doc.limits.spa_max;
     saving = true;
     say('');
     render();
@@ -315,7 +342,7 @@
       App.toast('All set. You can change any of this in Settings.');
     } catch (e) {
       saving = false;
-      if (e.status === 401 || e.status === 403) { O.ownerLost(e.status); return; }
+      if (e.status === 401 || e.status === 403) { O.ownerLost(e.status); say('Nothing was saved.'); return; }
       render();
       if (e.status === 409) {
         say('The settings changed while you were here (or the panel reported something new), so nothing was saved. Close setup and start again.');
@@ -327,7 +354,7 @@
   }
   // ---------- events ----------
   next.addEventListener('click', () => {
-    if (saving || !draft) return;
+    if (saving || !draft || Date.now() < tapsFrom) return;
     const list = steps();
     const errs = list[step].check();
     for (const n of body.querySelectorAll('[data-err]')) showErr(n.dataset.err, errs[n.dataset.err]);
@@ -338,7 +365,7 @@
     }
     if (step < list.length - 1) go(1); else save();
   });
-  back.addEventListener('click', () => { if (step > 0 && !saving) go(-1); });
+  back.addEventListener('click', () => { if (step > 0 && !saving && Date.now() >= tapsFrom) go(-1); });
   $('setup-close').addEventListener('click', () => dlg.close());
   $('setup-open').addEventListener('click', () => open());
 

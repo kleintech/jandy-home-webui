@@ -2,10 +2,13 @@
 a heat pump. Each test names the bug it would catch."""
 import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app.backends.base import BackendError
+from app.backends.iaqualink import IAqualinkBackend
 from app.backends.mock import POOLS, MockBackend
 from app.config_store import ConfigStore, Detected, suggest_toggles
 from app.main import create_app
@@ -209,10 +212,20 @@ def test_circuit_names_are_recognized(label, use):
     assert suggest(("aux_5", label, "aux"))["aux_5"]["id"] == use
 
 
+@pytest.mark.parametrize("label", [
+    "JET PUMP", "Spa Jet Pmp", "Jet Vac", "Leaf Blower", "Waterfall Pump", "Cascade Cleaner", "Waterfall Lights",
+    "Grotto Light", "Spillover Heater", "Spill Htr", "Waterfall Valve"])
+def test_equipment_named_after_water_is_never_suggested(label):
+    # Bug: "Jet Pump" handed to guests as "Bubbles", or "Spillover Heater" as
+    # "Spillover", before anybody has been through setup.
+    assert suggest(("aux_5", label, "aux")) == {}
+
+
 def test_a_scene_is_only_suggested_for_the_spillover():
     # Bug: a scene called "Waterfall Party" (which may start pumps and heaters) given
     # to guests without the owner asking.
     assert suggest(("onetouch_2", "Waterfall Party", "scene"), ("onetouch_3", "Spa Jets", "scene")) == {}
+    assert suggest(("onetouch_1", "Spillover + Heat", "scene"), ("onetouch_2", "Spillover Party", "scene")) == {}
     assert suggest(("onetouch_1", "Spillover", "scene"))["onetouch_1"]["id"] == "spillover"
 
 
@@ -290,3 +303,194 @@ def test_every_pretend_pool_can_save_its_defaults(pool, kind):
     assert s["connected"] and s["has"]["cover"] is (kind == "full")
     sim = c.post("/api/simulator", json={"cover": "open"})
     assert sim.status_code == (200 if kind == "full" else 409)
+
+
+# ---- found in review -------------------------------------------------------------------
+
+def raw_client(cloud, path=None, settle=45):
+    """The real backend on a fake cloud, with the settle overlay on."""
+    svc = PoolService(asyncio.run(make_backend(cloud)), poll_seconds=3600, settle_seconds=settle,
+                      stale_retry_seconds=0, config=ConfigStore(path) if path else None)
+    c = TestClient(create_app(svc, OwnerGate(PIN, b"secret")))
+    c.__enter__()
+    assert c.post("/api/advanced/unlock", json={"pin": PIN}).status_code == 200
+    return c
+
+
+def refresh(c):
+    c.portal.call(c.app.state.svc._refresh)
+
+
+def test_old_toggle_keeps_its_lock_by_the_panels_name_for_the_circuit(tmp_path):
+    # Bug: a toggle re-created as "Rock Slide" on the Wtr Feature circuit was locked by
+    # the old version (it went by the circuit) and silently unlocked by the upgrade.
+    # The other half: a cleaner, never locked, becoming locked.
+    path = tmp_path / "c.json"
+    path.write_text(json.dumps({**OLD_DOC, "guest_toggles": [
+        {"id": "rock_slide", "key": "aux_3", "label": "Rock Slide", "modes": ["pool"], "conflicts": []},
+        {"id": "robot", "key": "aux_4", "label": "Robot", "modes": ["pool"], "conflicts": []}]}))
+    c = open_client(MockBackend(), path)  # aux_3 "Wtr Feature", aux_4 "Cleaner"; cover closed
+    try:
+        locks = {t["id"]: t["lock_when_covered"] for t in c.get("/api/config").json()["guest_toggles"]}
+        assert locks == {"rock_slide": True, "robot": False}
+        assert c.post("/api/toggle", json={"id": "rock_slide", "on": True}).status_code == 409
+        assert c.post("/api/toggle", json={"id": "robot", "on": True}).status_code == 200
+    finally:
+        c.__exit__(None, None, None)
+
+
+def test_a_cover_that_stops_reporting_keeps_the_lock(pool):
+    # Bug: one blank cover reading letting guests run the waterfall onto a closed cover.
+    c = pool("full")
+    assert c.post("/api/toggle", json={"id": "water_features", "on": True}).status_code == 409
+    c.backend.home["cover_pool"] = ""
+    r = c.post("/api/toggle", json={"id": "water_features", "on": True})
+    assert r.status_code == 409 and "isn't reporting the cover" in r.json()["detail"]
+    s = c.get("/api/state").json()
+    assert s["has"]["cover"] is True and s["pool"]["cover"] == "unknown"
+    assert not sent(c)
+
+
+def test_naming_the_light_already_in_use_doesnt_toggle_it_off():
+    # Bug: On, then saving the same light in Settings, then On again (the cloud still
+    # saying off) sent a second toggle, which turned it off.
+    cloud = FakeCloud(chill=False)
+    c = raw_client(cloud)
+    try:
+        key = c.app.state.svc.backend.switch_keys()["light"]
+        svc = c.app.state.svc
+        svc._note_guest("light", True)  # just switched on; the cloud hasn't caught up
+        configure(c, equipment={"light": key})
+        refresh(c)
+        assert svc.backend.light_key == key and svc._pending_guest("light") is True
+        cloud.sent.clear()
+        assert c.post("/api/light", json={"on": True}).status_code == 200
+        assert commands(cloud) == []
+    finally:
+        c.__exit__(None, None, None)
+
+
+@pytest.mark.parametrize("blank,mode", [("pool_heater", "pool"), ("spa_heater", "spa")])
+def test_a_heater_output_the_panel_leaves_blank_gets_no_commands(blank, mode):
+    # Bug: one heater output present counted for both, so guests could toggle the one
+    # the panel doesn't have; or Hot Tub On refusing to run at all without it.
+    cloud = FakeCloud(chill=False)
+    cloud._home(blank)[blank] = ""
+    c = raw_client(cloud, settle=0)
+    try:
+        if mode == "spa":
+            assert c.post("/api/mode", json={"mode": "spa"}).status_code == 200
+        assert c.get("/api/state").json()["temp_control"]["options"] in ([], ["off", "maintain"])
+        assert c.post("/api/temp_control", json={"setting": "high_heat"}).status_code == 409
+        assert not any(blank in str(x) for x in commands(cloud))
+    finally:
+        c.__exit__(None, None, None)
+
+
+def test_no_heater_saved_while_hot_tub_on_is_running(pool):
+    # Bug: the steps chosen when the run started, so a heater the owner just said isn't
+    # there was lit anyway.
+    c = pool("full")
+    svc, backend = c.app.state.svc, c.backend
+    real = backend.set_switch
+
+    async def set_switch(name, on):
+        await real(name, on)
+        if name == "spa_mode":
+            cfg = svc.app_config().model_copy(deep=True)
+            cfg.equipment.heater = False
+            svc.config.save(cfg, cfg.version)
+
+    backend.set_switch = set_switch
+    assert c.post("/api/mode", json={"mode": "spa"}).status_code == 200
+    assert backend.state.spa_mode is True and backend.state.spa_heater is False
+
+
+def test_limits_saved_without_a_chiller_never_advertise_an_empty_range(tmp_path):
+    # Bug: limits saved when no chiller was known (or before one was added) offering
+    # heat 85-81, every set point refused, and Maintain writing 81, below the lowest.
+    path = tmp_path / "c.json"
+    path.write_text(json.dumps({**OLD_DOC, "limits": {**OLD_DOC["limits"], "pool_heat_min": 85, "pool_chill_max": 86}}))
+    c = open_client(MockBackend(), path)
+    try:
+        p = c.get("/api/state").json()["pool"]
+        assert p["heat_min"] <= p["heat_max"] and p["chill_min"] <= p["chill_max"]
+        r = c.post("/api/pool/setpoints", json={"heat_set": p["heat_min"], "chill_set": p["chill_max"]})
+        assert r.status_code == 200
+        c.post("/api/temp_control", json={"setting": "off"})
+        assert c.post("/api/temp_control", json={"setting": "maintain"}).status_code == 200
+        assert c.app.state.svc.backend.state.pool_heat_set >= 85
+    finally:
+        c.__exit__(None, None, None)
+
+
+def test_all_limit_rules_count_until_the_panel_has_answered(pool):
+    # Bug: saving while iAqualink is down skipping the chill and High Heat rules.
+    c = pool("full")
+    c.app.state.svc.updated_at = None
+    c.app.state.svc.detected = Detected()
+    for bad in ({"pool_chill_max": 76}, {"pool_high_heat_max": 80}):
+        d = c.get("/api/config").json()
+        d["limits"].update(bad)
+        assert c.put("/api/config", json=d).status_code == 422
+
+
+def test_a_running_heater_can_be_turned_down_on_a_pool_without_one(pool):
+    # Bug: the page offering the set temperature and the server refusing it.
+    c = pool("pool_only", heater=False)
+    c.backend.state.pool_heater = True
+    refresh(c)
+    assert tc(c)["set_temp"] is True
+    assert c.post("/api/pool/setpoints", json={"heat_set": 78}).status_code == 200
+
+
+def test_one_bad_field_doesnt_bring_the_heater_back(tmp_path):
+    # Bug: a typo in a hand-edited file dropping "no heater" and the owner's limits, so
+    # guests are offered a heater again at the default temperatures.
+    path = tmp_path / "c.json"
+    path.write_text(json.dumps({
+        **OLD_DOC, "equipment": {"spa": True, "heater": False, "light": None, "setup_done": True},
+        "limits": {**OLD_DOC["limits"], "spa_max": 98},
+        "guest_toggles": [{"id": "x", "key": "aux_2", "label": "", "modes": ["spa"]}]}))
+    store = ConfigStore(path)
+    cfg = store.current(Detected())
+    assert not store.saved and cfg.equipment.heater is False and cfg.limits.spa_max == 98
+    assert cfg.equipment.setup_done is False
+    store.reset()
+    assert store.current(Detected()).equipment.heater is True
+
+
+def test_a_page_from_before_equipment_cant_save_over_it(pool):
+    # Bug: a page still open across the upgrade saving settings without `equipment`,
+    # which put the heater back.
+    c = pool("pool_only", heater=False)
+    d = c.get("/api/config").json()
+    del d["equipment"]
+    assert c.put("/api/config", json=d).status_code == 409
+    assert c.get("/api/config").json()["equipment"]["heater"] is False
+
+
+def test_serial_can_be_the_ending_discover_prints():
+    # Bug: discover shows only the last 4 characters, which the app then refused, so an
+    # account with two systems couldn't pick the second.
+    class Account:
+        """Stands in for the library's client: an account with three systems."""
+
+        async def login(self): ...
+
+        async def get_systems(self):
+            return {k: SimpleNamespace(serial=k, name=k, type="iaqua", _parse_home_response=None,
+                                       _parse_devices_response=None, _parse_onetouch_response=None)
+                    for k in ("AAA1111", "BBB2222", "CCC2222")}
+
+    def picked(serial):
+        b = IAqualinkBackend("user", "pw", serial)
+        b.client = Account()
+        asyncio.run(b._connect())
+        return b.system.serial
+
+    assert picked("1111") == picked("AAA1111") == "AAA1111"
+    assert picked("CCC2222") == "CCC2222"
+    for unclear in ("2222", "111"):  # two systems end like that; too short to mean one
+        with pytest.raises(BackendError, match="no iaqua system"):
+            picked(unclear)

@@ -122,7 +122,10 @@ class IAqualinkBackend:
         self._login_backoff = 0.0
         iaqua = {k: s for k, s in systems.items() if s.type == "iaqua"}
         if self.serial:
-            self.system = iaqua.get(self.serial)
+            # discover prints only the last 4 characters, so an unambiguous ending will do.
+            match = [s for k, s in iaqua.items() if k == self.serial] or [
+                s for k, s in iaqua.items() if len(self.serial) >= 4 and k.endswith(self.serial)]
+            self.system = match[0] if len(match) == 1 else None
         elif iaqua:
             self.system = next(iter(iaqua.values()))
         if self.system is None:
@@ -217,6 +220,8 @@ class IAqualinkBackend:
             return self._light()
         if name in ("spa_mode", "spa_heater") and not self._has_spa():
             return None
+        if name in ("pool_heater", "spa_heater") and not str((self._home or {}).get(name) or "").strip():
+            return None  # blank: the panel has no such output (the library lists it anyway)
         return self.system.devices.get(DEVICE_KEYS[name])
 
     def _light(self) -> AqualinkLight | None:
@@ -300,9 +305,7 @@ class IAqualinkBackend:
             pool_heat_set=temp("pool_set_point"),
             pool_chill_set=chill if chill_dev is not None else None,
             spa_present=self._has_spa(),
-            heater_present=any(
-                str((self._home or {}).get(k) or "").strip()
-                for k in (("pool_heater", "spa_heater") if self._has_spa() else ("pool_heater",))),
+            heater_present=any(self._role_device(k) is not None for k in ("pool_heater", "spa_heater")),
             light_available=light is not None,
             light_on=light_on,
             light_color=self._light_effect,

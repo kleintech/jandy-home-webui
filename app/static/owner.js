@@ -246,8 +246,8 @@
     }
     unlocking = false;
     updatePinUi();
-    const again = document.querySelector('.pin-form:not([hidden]) .pin-input');
-    if (again && !again.disabled && again.offsetParent) again.focus();
+    const again = [...document.querySelectorAll('.pin-form:not([hidden]) .pin-input')].find((n) => !n.disabled && n.offsetParent);
+    if (again) again.focus();
   }
 
   /** Focus `sel` in the owner box of the section on screen (only if focus was
@@ -1044,9 +1044,9 @@
   function facts(equipment) {
     const has = (App.state() && App.state().has) || {};
     const eq = equipment || {};
-    const heater = eq.heater !== false;
+    const heater = has.panel_heater !== false && eq.heater !== false;
     return {
-      panelSpa: has.panel_spa !== false,
+      panelSpa: has.panel_spa !== false, panelHeater: has.panel_heater !== false,
       spa: has.panel_spa !== false && eq.spa !== false,
       heater, heatPump: !!has.heat_pump, chill: !!has.chill, cover: !!has.cover,
       twoHeaters: heater && !!has.heat_pump,
@@ -1074,7 +1074,8 @@
         e['limits.' + k] = k === 'min_spread' ? `Between 1 and ${PANEL_MAX - PANEL_MIN}.` : `Between ${PANEL_MIN} and ${PANEL_MAX}.`;
       }
     }
-    const ok = (k) => !e['limits.' + k];
+    const shown = new Set(limitFields(f).map(([k]) => k));
+    const ok = (k) => shown.has(k) && !e['limits.' + k];
     if (ok('spa_min') && ok('spa_max') && L.spa_min > L.spa_max) e['limits.spa_max'] = `At least the lowest spa set point (${L.spa_min}).`;
     if (ok('pool_heat_min') && ok('pool_heat_max') && L.pool_heat_min > L.pool_heat_max) {
       e['limits.pool_heat_max'] = `At least the lowest pool heat (${L.pool_heat_min}).`;
@@ -1086,6 +1087,13 @@
       e['limits.pool_high_heat_max'] = `At least the pool heat highest (${L.pool_heat_max}).`;
     }
     return e;
+  }
+
+  /** Limits the owner can't see on this pool go back to what was saved: a half-typed
+   *  value in one mustn't be refused where nobody can correct it. */
+  function keepHiddenLimits(L, saved, f) {
+    const shown = new Set(limitFields(f).map(([k]) => k));
+    for (const k of Object.keys(saved)) if (!shown.has(k)) L[k] = saved[k];
   }
 
   const ZIP_RE = /^[A-Za-z0-9 -]{2,10}$/;
@@ -1274,8 +1282,8 @@
     const set = (k, v) => { eq[k] = v; changed(); renderForms('eq:' + k); };
     return [
       h('p', { class: 'note', text: foundText(f) }),
-      ...switchRow({ fid: 'eq:heater', label: f.heatPump ? 'Has a heater besides the heat pump' : 'Has a heater', on: f.heater, ro,
-        note: HEATER_NOTE, onchange: (v) => set('heater', v) }),
+      ...(f.panelHeater ? switchRow({ fid: 'eq:heater', label: f.heatPump ? 'Has a heater besides the heat pump' : 'Has a heater', on: f.heater, ro,
+        note: HEATER_NOTE, onchange: (v) => set('heater', v) }) : []),
       ...(f.panelSpa ? switchRow({ fid: 'eq:spa', label: 'Has a hot tub', on: f.spa, ro,
         note: 'Off hides the hot tub from guests.', onchange: (v) => set('spa', v) }) : []),
       lightPicker(eq, ro, changed),
@@ -1540,13 +1548,18 @@
           const id = uniqueId('toggle');
           newIds.add(id);
           const mode = (App.state() && App.state().mode) === 'spa' ? 'spa' : 'pool';
-          list.push({ id, key: '', label: '', modes: [f.spa ? mode : 'pool'], conflicts: [], lock_when_covered: false });
+          list.push({ id, key: '', label: '', modes: [f.spa ? mode : 'pool'], conflicts: [], lock_when_covered: f.cover });
           changed();
           renderForms(`guest_toggles.${list.length - 1}.label`);
         },
       }, '+ Add toggle'),
       errSlot('guest_toggles'),
     ];
+  }
+
+  /** Coordinates can't be set here, but older versions could save them. */
+  function coordsNote(w) {
+    return w.lat == null ? '' : ` Now set to the coordinates ${w.lat}, ${w.lon}; typing a zip code replaces them.`;
   }
 
   function weatherForm(ro) {
@@ -1559,11 +1572,12 @@
         oninput: (e) => {
           const v = e.currentTarget.value.trim();
           w[k] = k === 'zip' ? (v || null) : v;   // the server stores "no zip" as null
+          if (k === 'zip') w.lat = w.lon = null;  // they would win over the zip
           changed();
         } }),
       errSlot('weather.' + k));
     return [
-      h('p', { class: 'note', text: 'Where the weather card\'s forecast is for.' }),
+      h('p', { class: 'note', text: 'Where the weather card\'s forecast is for.' + coordsNote(w) }),
       field('zip', 'Zip code', { inputmode: 'text', maxlength: '10', autocapitalize: 'characters' }),
       'country' in w ? field('country', 'Country (two letters)', { maxlength: '2', autocapitalize: 'none' }) : null,
       field('label', 'Name on the card (optional)', { maxlength: '40', placeholder: 'The place name' }),
@@ -1748,6 +1762,7 @@
     const body = { ...clone(draft), version: baseVersion };
     for (const t of body.guest_toggles) t.label = squash(t.label);
     body.weather.label = squash(body.weather.label);
+    if (cfg && cfg.limits) keepHiddenLimits(body.limits, cfg.limits, facts(body.equipment));
     renderSettings();
     try {
       const saved = await req('PUT', '/api/config', body, POST_TIMEOUT_MS);
@@ -1800,7 +1815,7 @@
   // ---------- shared with setup.js ----------
   const ownerListeners = [];
   window.PoolOwner = {
-    h, select, req, clone, squash, isInt, slug, unit, facts, foundText, limitFields, limitErrors, renderOwnerBox, ownerLost,
+    h, select, req, clone, squash, isInt, slug, unit, facts, foundText, coordsNote, limitFields, limitErrors, keepHiddenLimits, renderOwnerBox, ownerLost,
     HEATER_NOTE, PANEL_MIN, PANEL_MAX, MAX_TOGGLES, ZIP_RE, ZIP_MSG, COUNTRY_RE, COUNTRY_MSG,
     unlocked: ownerIn,
     onOwner: (fn) => { ownerListeners.push(fn); },

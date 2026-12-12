@@ -1,6 +1,6 @@
 # Tests only, on GitHub-hosted runners. This repo is public, so it deliberately does
 # not use the lab's self-hosted runners (fork PRs would run on the LAN), and images are
-# built and pushed to registry.lab.kleincogroup.com by hand (see README).
+# built and pushed to registry.lab.kleincogroup.com by hand (see docs/kubernetes.md).
 name: ci
 
 on:

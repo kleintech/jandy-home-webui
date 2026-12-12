@@ -184,7 +184,9 @@ class GuestToggle(_M):
     modes: list[Literal["pool", "spa"]]
     conflicts: list[str] = Field(default_factory=list)
     # Can't be turned on while the panel reports the pool cover closed or partly open.
-    lock_when_covered: StrictBool = False
+    # None: nobody has said (settings from before this existed, or an API client that
+    # left it out); ConfigStore.current() then goes by the names, see cover_locked().
+    lock_when_covered: StrictBool | None = None
 
 
 class WeatherDoc(_M):
@@ -205,22 +207,6 @@ class AppConfig(_M):
     hot_tub_off: list[Step]
     guest_toggles: list[GuestToggle]
     weather: WeatherDoc
-
-    @model_validator(mode="before")
-    @classmethod
-    def _old_docs(cls, data: Any) -> Any:
-        """Settings saved before `equipment` existed: the cover lock wasn't in the
-        document then, it always applied to Spillover and Water Features. Keep it."""
-        if not isinstance(data, dict) or "equipment" in data or not isinstance(data.get("guest_toggles"), list):
-            return data
-
-        def lock(t: Any) -> Any:
-            if not isinstance(t, dict) or "lock_when_covered" in t:
-                return t
-            old = t.get("id") in ("spillover", "water_features")
-            return {**t, "lock_when_covered": old or circuit_use(str(t.get("label"))) in COVER_LOCKED_USES}
-
-        return {**data, "guest_toggles": [lock(t) for t in data["guest_toggles"]]}
 
     def toggle(self, tid: str) -> GuestToggle | None:
         return next((t for t in self.guest_toggles if t.id == tid), None)
@@ -358,10 +344,30 @@ CIRCUIT_USES = [
     ("bubbles", re.compile(r"blower|bubble|\bjets?\b", re.I)),
 ]
 COVER_LOCKED_USES = ("spillover", "water_features")
+# Equipment that shares a name with the water it serves ("Waterfall Pump", "Jet Vac",
+# "Grotto Light"): never offered to guests without the owner asking.
+NOT_FOR_GUESTS = re.compile(
+    r"pump|pmp|heat|htr|clean|vac|sweep|robot|polaris|leaf|light|lite|lamp|\bled\b|valve|vlv|boost|fill|drain|"
+    r"salt|chlor|filter|\boff\b", re.I)
+# The only scene suggested: one whose whole name is the spillover, not "Spillover Party".
+SPILL_SCENE = re.compile(r"(pool |spa )?spill ?(over|way)?( on)?", re.I)
 
 
 def circuit_use(label: str) -> str | None:
     return next((use for use, rx in CIRCUIT_USES if rx.search(label)), None)
+
+
+def cover_locked(t: GuestToggle, det: Detected) -> bool:
+    """The cover lock of a toggle that has none saved. Before the lock was a setting it
+    followed the Spillover and Water Features circuits, whatever the toggle was called,
+    so the panel's name for the circuit counts too. Until the panel has answered,
+    locked."""
+    if t.lock_when_covered is not None:
+        return t.lock_when_covered
+    if t.id in COVER_LOCKED_USES or not det.circuits:
+        return True
+    names = [t.label, *(label for key, label, _ in det.circuits if key == t.key)]
+    return any(circuit_use(n) in COVER_LOCKED_USES for n in names)
 
 
 def suggest_toggles(det: Detected) -> list[dict[str, Any]]:
@@ -371,7 +377,9 @@ def suggest_toggles(det: Detected) -> list[dict[str, Any]]:
         for key, label, kind in det.circuits:
             # A OneTouch scene can switch pumps and heaters; only one named for the
             # spillover is taken to be just that.
-            if circuit_use(label) != want or (kind == "scene" and want != "spillover"):
+            if circuit_use(label) != want or NOT_FOR_GUESTS.search(label):
+                continue
+            if kind == "scene" and not SPILL_SCENE.fullmatch(label.strip()):
                 continue
             if want == "bubbles" and not det.spa:
                 continue
@@ -433,6 +441,8 @@ class ConfigStore:
         self.default_limits = limits or Limits()
         self._saved: AppConfig | None = None
         self._defaults: AppConfig | None = None
+        # Sections still good in a settings file that is otherwise invalid.
+        self._kept: dict[str, Any] = {}
         self.version = 0
         self._load()
 
@@ -461,23 +471,47 @@ class ConfigStore:
         except OSError as exc:
             log.error("can't read settings %s (%s); using defaults", self.path, exc)
             return
+        doc: Any = None
         try:
+            doc = json.loads(raw)
             # The panel hasn't answered yet, so a limit it makes irrelevant (chill
             # without a chiller) must not throw away everything the owner saved.
-            cfg = check_document(parse(json.loads(raw)), chill=False, two_heaters=False)
+            cfg = check_document(parse(doc), chill=False, two_heaters=False)
         except (ValueError, ConfigInvalid) as exc:
             # The next save replaces the file.
             log.error("ignoring invalid settings file %s (%s); using defaults", self.path, exc)
+            self._keep_sections(doc)
             return
         self._saved = cfg
         self.version = cfg.version
+
+    def _keep_sections(self, doc: Any) -> None:
+        """One bad field (a hand edit) must not bring back a heater the owner said isn't
+        there, or temperatures they ruled out: keep the sections that are fine."""
+        for name, model in (("equipment", EquipmentDoc), ("limits", LimitsDoc), ("temp_control", TempControlDoc)):
+            if not isinstance(doc, dict) or name not in doc:
+                continue
+            try:
+                section = model.model_validate(doc[name])
+                base = build_defaults(self.default_limits, Detected())
+                check_document(base.model_copy(update={name: section}), chill=False, two_heaters=False)
+            except (ValueError, ConfigInvalid):
+                continue
+            if isinstance(section, EquipmentDoc):
+                section.setup_done = False  # the rest is gone: offer setup
+            self._kept[name] = section
+        if self._kept:
+            log.warning("kept from that file: %s", ", ".join(self._kept))
 
     def current(self, det: Detected) -> AppConfig:
         """The live document. Defaults depend on what the panel reports, so they are
         rebuilt; when they change the version moves, which tells pages to refetch."""
         if self._saved is not None:
-            return self._saved
-        d = build_defaults(self.default_limits, det)
+            if all(t.lock_when_covered is not None for t in self._saved.guest_toggles):
+                return self._saved
+            return self._saved.model_copy(update={"guest_toggles": [
+                t.model_copy(update={"lock_when_covered": cover_locked(t, det)}) for t in self._saved.guest_toggles]})
+        d = build_defaults(self.default_limits, det).model_copy(update=self._kept)
         if self._defaults is None or public(d) != public(self._defaults):
             if self._defaults is not None:
                 self.version += 1
@@ -505,6 +539,7 @@ class ConfigStore:
                 raise StorageUnavailable(STORAGE_DETAIL) from exc
         self._saved = None
         self._defaults = None
+        self._kept = {}
         self.version += 1
 
     def _write(self, cfg: AppConfig) -> None:

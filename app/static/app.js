@@ -1059,10 +1059,10 @@
     return t.blocked_by || null;
   }
 
-  /** "closed" / "partially_open" when the pool cover keeps this toggle off, else null. */
+  /** "closed" / "partially_open" / "unknown" when the pool cover keeps this toggle off, else null. */
   function coverBlock(t) {
     const c = t.cover_blocked;
-    return c === 'closed' || c === 'partially_open' ? c : null;
+    return ['closed', 'partially_open', 'unknown'].includes(c) ? c : null;
   }
 
   let renderedToggles = '';
@@ -1259,7 +1259,10 @@
     }
     // Under the toggles: why the ones locked by the cover can't be turned on.
     el.coverHint.hidden = !tg.covered;
-    if (tg.covered) el.coverHint.textContent = `Disabled while cover is ${tg.covered === 'closed' ? 'closed' : 'partially open'}.`;
+    if (tg.covered) {
+      el.coverHint.textContent = tg.covered === 'unknown' ? "Disabled: the panel isn't reporting the cover."
+        : `Disabled while cover is ${tg.covered === 'closed' ? 'closed' : 'partially open'}.`;
+    }
     // A card with nothing left to show goes away.
     el.setpoints.hidden = !shows('setpoints') || (!opts.length && !canSetTemp);
     el.optionsCard.hidden = el.setpoints.hidden && el.coverHint.hidden && nToggles === 0;
