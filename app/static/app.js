@@ -39,8 +39,6 @@
     banner: $('banner'),
     spaSwitch: $('t-spa'),
     spaName: $('spa-name'),
-    busy: $('busy'),
-    busyText: $('busy-text'),
     lightBlock: $('light-block'),
     lightNote: $('light-note'),
     light: $('t-light'),
@@ -106,7 +104,6 @@
   let reachable = true;       // last GET /api/state reached the backend
   let fetchFailures = 0;
   let epoch = 0;
-  let lastRequestedMode = null;
   let config = null;          // last GET /api/config (null: not loaded / not available)
   let configVersion = null;   // version of `config`, or the one being fetched
   let configLoading = false;
@@ -181,7 +178,6 @@
     s.tg = Object.create(null);
     for (const t of s.toggles) s.tg[t.id] = !!t.on;
     state = s;
-    if (!s.busy && !groups.mode.inflight && !groups.mode.timer) lastRequestedMode = null;
     maybeLoadConfig();
     render();
     notify();
@@ -529,7 +525,7 @@
 
   el.spaSwitch.addEventListener('click', () => {
     if (!controlsEnabled() || state.busy || isPending('mode')) return;
-    overrides.mode = lastRequestedMode = view('mode') === 'spa' ? 'pool' : 'spa';
+    overrides.mode = view('mode') === 'spa' ? 'pool' : 'spa';
     request('mode', 0);
   });
 
@@ -1201,11 +1197,10 @@
     el.body.classList.toggle('cfg-no-wx-chart', !shows('weather_chart'));
 
     // mode
-    renderToggle(el.spaSwitch, mode === 'spa', { enabled: connected && !busy, pending: modePending });
-    const target = modePending ? view('mode') : lastRequestedMode;
-    el.busy.hidden = !busy;
-    el.busyText.textContent = spaText(target === 'spa' ? 'Turning the hot tub on…'
-      : target === 'pool' ? 'Turning the hot tub off…' : 'Switching the hot tub…');
+    // Like the light: the switch moves at once and its knob spins until the steps are done,
+    // also when another phone started them. Taps meanwhile are ignored (the click handler).
+    const spaOn = !modePending && state.busy && state.busy_mode ? state.busy_mode === 'spa' : mode === 'spa';
+    renderToggle(el.spaSwitch, spaOn, { enabled: connected, pending: busy });
 
     // light
     const light = state.light || {};
@@ -1299,7 +1294,7 @@
     el.setpoints.hidden = !shows('setpoints') || (!opts.length && !canSetTemp);
     el.optionsCard.hidden = el.setpoints.hidden;
     el.functionCard.hidden = el.temps.hidden && el.lightBlock.hidden;
-    el.modeCard.hidden = el.spaSwitch.hidden && el.busy.hidden;
+    el.modeCard.hidden = el.spaSwitch.hidden;
   }
 
   window.PoolApp = {
