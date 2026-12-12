@@ -485,3 +485,59 @@ class TestColdMaintain:
         assert client.post(self.URL, json={}, headers={"Origin": "http://evil.example"}).status_code == 403
         assert client.post(self.URL, content="", headers={"content-type": "text/plain"}).status_code == 415
         assert heat_calls(backend) == []
+
+
+class TestPoolHighHeatOff:
+    """The owner's "Allow High Heat in Pool mode" setting, turned off."""
+
+    @pytest.fixture(autouse=True)
+    def high_heat_off(self, client):
+        cfg = client.app.state.svc.app_config().model_copy(deep=True)
+        cfg.temp_control.pool_high_heat = False
+        client.app.state.svc.config.save(cfg, cfg.version)
+
+    def test_refused_and_not_offered_for_the_pool(self, client, backend):
+        # Bug: only the button is hidden, so an already open page (or the API) still
+        # lights the pool's gas heater.
+        assert tc(client)["options"] == ["off", "maintain"]
+        assert set_tc(client, "high_heat").status_code == 409
+        assert heat_calls(backend) == []
+
+    def test_hot_tub_high_heat_still_works(self, client, backend):
+        # Bug: the setting takes High Heat away from the hot tub too, leaving it cold.
+        backend.state.spa_mode = True
+        assert tc(client)["options"] == ["off", "high_heat"]
+        assert set_tc(client, "high_heat").status_code == 200
+        assert ("spa_heater", True) in heat_calls(backend)
+
+    def test_a_running_pool_heater_is_shown_and_can_be_turned_off(self, client, backend):
+        # Bug: High Heat vanishes while the heater burns, so nothing on the page shows it.
+        backend.state.pool_heater = True
+        s = tc(client)
+        assert s["setting"] == "high_heat" and "high_heat" in s["options"]
+        assert set_tc(client, "off").status_code == 200
+        assert tc(client)["options"] == ["off", "maintain"]
+
+    def test_hot_tub_off_does_not_relight_the_pool_heater(self, client, backend):
+        # Bug: High Heat comes back through the Hot Tub Off restore.
+        backend.state.pool_heater = True
+        client.post("/api/mode", json={"mode": "spa"})
+        backend.state.pool_heater = False
+        backend.calls.clear()
+        assert client.post("/api/mode", json={"mode": "pool"}).status_code == 200
+        assert ("pool_heater", True) not in heat_calls(backend)
+
+
+def test_settings_saved_before_the_high_heat_setting_still_load(tmp_path):
+    # Bug: the new section is required, so an existing settings file is thrown away on
+    # upgrade, or loads with High Heat turned off.
+    store = ConfigStore(tmp_path / "c.json")
+    cfg = store.current({})
+    store.save(cfg, cfg.version)
+    doc = json.loads((tmp_path / "c.json").read_text())
+    del doc["temp_control"]
+    doc["limits"]["spa_max"] = 101
+    (tmp_path / "c.json").write_text(json.dumps(doc))
+    again = ConfigStore(tmp_path / "c.json")
+    assert again.saved and again.current({}).limits.spa_max == 101
+    assert again.current({}).temp_control.pool_high_heat is True

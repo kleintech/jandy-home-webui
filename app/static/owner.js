@@ -942,7 +942,7 @@
     const d = clone(src);
     delete d.version;
     delete d.warnings;
-    for (const k of ['main_page', 'limits', 'weather']) if (!d[k] || typeof d[k] !== 'object') d[k] = {};
+    for (const k of ['main_page', 'limits', 'temp_control', 'weather']) if (!d[k] || typeof d[k] !== 'object') d[k] = {};
     for (const k of ['hot_tub_on', 'hot_tub_off', 'guest_toggles']) if (!Array.isArray(d[k])) d[k] = [];
     return d;
   }
@@ -1248,6 +1248,14 @@
           h('span', { class: 'unit-suffix', text: '°' })),
         errSlot('limits.' + k)))),
       errSlot('limits'),
+      'pool_high_heat' in doc.temp_control ? [   // absent on an older server
+        h('label', { class: 'check' },
+          h('input', { type: 'checkbox', 'data-fid': 'tc:pool_high_heat', checked: doc.temp_control.pool_high_heat !== false, disabled: ro,
+            'aria-describedby': 'pool-hh-note',
+            onchange: (e) => { doc.temp_control.pool_high_heat = e.currentTarget.checked; changed(); } }),
+          h('span', { text: 'Allow High Heat in Pool mode' })),
+        h('p', { id: 'pool-hh-note', class: 'note', text: 'Off: guests can\'t heat the pool with High Heat. The hot tub isn\'t affected, and a pool heater that is already on stays on until someone turns it off.' }),
+      ] : null,
     ];
   }
 

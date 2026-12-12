@@ -483,11 +483,20 @@ class PoolService:
         await self.backend.set_pool_setpoints(new_heat, new_chill)
         self._note_setpoints(pool_heat_set=new_heat, pool_chill_set=new_chill)
 
+    def _pool_high_heat_allowed(self) -> bool:
+        """The owner's setting: may guests use High Heat for the pool?"""
+        return self.app_config().temp_control.pool_high_heat
+
     def temp_control_state(self) -> dict[str, Any]:
-        spa = self.snap.spa_mode
+        spa, setting = self.snap.spa_mode, self.temp_control_setting()
+        allowed = self._pool_high_heat_allowed()
+        # A pool heater that is already on still shows as High Heat, so it can be
+        # seen and turned off.
+        pool = [o for o in TEMP_SETTINGS if o != "high_heat" or allowed or setting == "high_heat"]
         return {
-            "setting": self.temp_control_setting(),
-            "options": ["off", "high_heat"] if spa else list(TEMP_SETTINGS),
+            "setting": setting,
+            "options": ["off", "high_heat"] if spa else pool,
+            "pool_high_heat": allowed,
             "maintain_blocked": self._maintain_blocker(),
             "maintain_min_air": MAINTAIN_MIN_AIR_F,
         }
@@ -570,6 +579,8 @@ class PoolService:
             spa = self.snap.spa_mode
             if mode is not None and (mode == "spa") != spa:
                 raise RuleError(f"the {'hot tub' if spa else 'pool'} is on now; check the page and try again")
+            if setting == "high_heat" and not spa and not self._pool_high_heat_allowed():
+                raise RuleError("High Heat is turned off for the pool")
             if setting == "maintain":
                 why = self._maintain_blocker()
                 if why == "mode":
@@ -913,7 +924,8 @@ class PoolService:
         """After Hot Tub Off: put the pool heater and heat pump back as they were
         before Hot Tub On. One-shot: the saved state is dropped first, so a failure
         never leaves a leftover for a later Hot Tub Off. The heat pump is not turned
-        back on while the air is too cold for Maintain."""
+        back on while the air is too cold for Maintain, nor the pool heater while the
+        owner has High Heat turned off for the pool."""
         saved = self._restore
         self._save_restore(None)
         if saved is None:
@@ -930,7 +942,7 @@ class PoolService:
             want_hp = False
         hp_known = self._heatpump_on() is not None
         has_pool = "pool_heater" in self._switch_keys()
-        want_pool = bool(saved.get("pool_heater")) and has_pool
+        want_pool = bool(saved.get("pool_heater")) and has_pool and self._pool_high_heat_allowed()
         try:
             # Off first, then on; _ensure/_ensure_key skip what is already right.
             if has_pool and not want_pool:

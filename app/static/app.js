@@ -48,6 +48,7 @@
     colorSwatch: $('light-swatch'),
     sheet: $('color-sheet'),
     coldDlg: $('cold-dlg'),
+    coldHeat: $('cold-heat'),
     heatDlg: $('heat-dlg'),
     heatBody: $('heat-body'),
     sheetClose: $('color-close'),
@@ -310,6 +311,8 @@
   function sayCold() {
     if (el.heatDlg.open) { coldSayLater = true; return; }   // never one dialog over the other
     if (el.coldDlg.open) return;
+    // Don't suggest High Heat where the owner has turned it off.
+    el.coldHeat.hidden = !!state.temp_control && state.temp_control.pool_high_heat === false;
     if (typeof el.coldDlg.showModal === 'function') el.coldDlg.showModal();
     else el.coldDlg.setAttribute('open', '');   // very old browsers: shown inline
   }
