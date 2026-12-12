@@ -189,6 +189,11 @@
       <section id="view-settings" class="set-view" data-title="Settings" aria-labelledby="settings-h">
         <div id="set-owner" class="set-sec owner-sec"></div>
         <p id="set-top" class="form-msg" role="alert" hidden></p>
+        <!-- Only on a simulated pool (JANDY_BACKEND=mock): /api/state has `simulator`. -->
+        <div id="set-sim" class="set-sec" hidden>
+          <div class="set-sec-head"><h3 id="set-sim-h" class="set-sec-title">Simulator</h3></div>
+          <div class="set-body"></div>
+        </div>
         <div id="set-main" class="set-sec">
           <div class="set-sec-head"><h3 id="set-main-h" class="set-sec-title">Main page</h3></div>
           <div class="set-body"><p class="note set-placeholder">Loading…</p></div>

@@ -10,7 +10,7 @@ from typing import Any, Literal
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 from . import advanced, config_store, owner_auth, weather
 from .backends.base import Backend, BackendError
@@ -36,6 +36,11 @@ class TempControl(BaseModel):
     setting: str = Field(min_length=1, max_length=20)
     # The mode the guest was looking at; refused if the panel is in the other one.
     mode: Literal["pool", "spa"] | None = None
+
+class Simulate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    cover: Literal["open", "partially_open", "closed"] | None = None
+    air_temp: StrictInt | None = Field(default=None, ge=-20, le=120)
 
 class Color(BaseModel):
     color: str
@@ -233,6 +238,13 @@ def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate |
             raise HTTPException(503, str(exc)) from exc
         log.info("settings reset to defaults by owner from %s", gate.client_id(request))
         return config_store.public(s.app_config())
+
+    @app.post("/api/simulator", dependencies=owner_write)
+    async def simulator(body: Simulate):
+        # Only the mock backend has one; on a real pool this doesn't exist.
+        if not svc().has_simulator:
+            raise HTTPException(404, "Not a simulated pool")
+        return await call(svc().simulate(body.cover, body.air_temp))
 
     @app.get("/sw.js")
     async def service_worker():

@@ -405,7 +405,8 @@ def _owner_writes(c):
             ("post", "/api/advanced/lock", {}),
             ("post", "/api/advanced/switch", {"key": "aux_4", "on": True}),
             ("put", "/api/config", doc),
-            ("post", "/api/config/reset", {})]
+            ("post", "/api/config/reset", {}),
+            ("post", "/api/simulator", {"cover": "open"})]
 
 
 @pytest.mark.parametrize("headers", [
@@ -459,7 +460,8 @@ def test_owner_writes_must_be_json(app, ctype):
     h = {} if ctype is None else {"content-type": ctype}
     for path, body in [("/api/config/reset", ""), ("/api/advanced/lock", ""),
                        ("/api/advanced/unlock", f'{{"pin": "{PIN}"}}'),
-                       ("/api/advanced/switch", '{"key": "aux_4", "on": true}')]:
+                       ("/api/advanced/switch", '{"key": "aux_4", "on": true}'),
+                       ("/api/simulator", '{"cover": "open"}')]:
         r = c.post(path, content=body, headers=h)
         assert r.status_code == 415, (path, ctype, r.status_code)
     assert writes(backend) == []

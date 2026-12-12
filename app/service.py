@@ -666,6 +666,9 @@ class PoolService:
                 "cover": s.pool_cover,
             },
             "temp_control": self.temp_control_state(),
+            # Mock backend only (the key is absent on a real pool): what Settings >
+            # Simulator shows.
+            **({"simulator": self.backend.simulator()} if self.has_simulator else {}),
             # Guest toggles from the settings (the fixed spa.bubbles / pool.spillover /
             # pool.water_features fields above stay for one release).
             "toggles": self.toggles_state(cfg),
@@ -714,6 +717,17 @@ class PoolService:
             await self.backend.set_switch(name, on)
             self._note_guest(name, on)
             setattr(self.snap, "light_on" if name == "light" else name, on)
+
+    @property
+    def has_simulator(self) -> bool:
+        return hasattr(self.backend, "simulate")
+
+    async def simulate(self, cover: str | None, air_temp: int | None) -> dict[str, Any]:
+        """Change the pretend panel's readings (mock backend only). Switches nothing:
+        the page then follows it like any other panel change."""
+        async def action():
+            self.backend.simulate(cover=cover, air_temp=air_temp)
+        return await self._run(action)
 
     async def _run(self, action) -> dict[str, Any]:
         self._cmd_pending += 1
