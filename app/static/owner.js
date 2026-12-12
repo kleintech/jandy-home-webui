@@ -1134,8 +1134,8 @@
     if (steps.some((s) => s.action === 'switch' && s.key === 'spa_pump' && (s.on !== false) === on)) return '';
     const spa = devLabel('spa_pump') || 'Spa mode';
     return on
-      ? `The Hot Tub switch shows spa mode from the panel; without '${spa} on' it will stay on Hot Tub Off.`
-      : `The Hot Tub switch shows spa mode from the panel; without '${spa} off' it will stay on Hot Tub On.`;
+      ? `The Mode switch shows spa mode from the panel; without '${spa} on' it will stay on Pool.`
+      : `The Mode switch shows spa mode from the panel; without '${spa} off' it will stay on Hot Tub.`;
   }
 
   function errSlot(path) {
