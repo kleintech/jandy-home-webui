@@ -11,4 +11,4 @@ resources:
 images:
   # Immutable git-SHA tag, never "latest".
   - name: registry.lab.kleincogroup.com/jandy-home-webui/pool
-    newTag: 75284cb07b4a03df275fc753d617b75ad53d9e01
+    newTag: 3a196004c0557731d91ae055b507a7cbf6263915
