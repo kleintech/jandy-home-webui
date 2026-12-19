@@ -4,7 +4,7 @@ A one-page, phone-sized web app for the people at your house who should be able 
 the pool without the iAqualink app or your account.
 
 <p>
-  <img src="docs/images/pool.png" width="200" alt="The page in pool mode: weather, Pool / Hot Tub mode, temperatures, light, Temp Control and two switches">
+  <img src="docs/images/pool.png" width="200" alt="The page in pool mode: weather, the Hot Tub switch, temperatures, light, Temp Control and two switches">
   <img src="docs/images/hot-tub.png" width="200" alt="The same page with the hot tub on">
   <img src="docs/images/pool-only.png" width="200" alt="A pool without a hot tub, heated by a heat pump only">
   <img src="docs/images/setup-switches.png" width="200" alt="Setup: choosing which switches guests get">
@@ -630,12 +630,13 @@ Fields in `/api/state` worth knowing:
   has been through setup.
 - `temp_control`: `setting`; `options` (what can be picked in this mode; empty when there's
   nothing to control); `labels` (what to call each); `set_temp` (whether a set point does
-  anything); `pool_high_heat` (the
-  owner's setting); `maintain_blocked` (`"air"`, `"mode"`, `"no_heatpump"` or null) and
+  anything); `pool_high_heat` (whether guests can
+  use the heater for the pool: the owner allows it and there is one); `maintain_blocked` (`"air"`, `"mode"`, `"no_heatpump"` or null) and
   `maintain_min_air` (60, in °F).
 - `pool.high_heat_max` and `pool.high_heat_chill_max`: the pool caps in High Heat;
   `pool.heat_max` and `pool.chill_max` are the ones for Maintain.
-- `pool.cover` (`"closed"`, `"partially_open"`, `"open"` or null), and `cover_blocked` on each
+- `pool.cover` (`"closed"`, `"partially_open"`, `"open"`, `"unknown"` when the panel has
+  reported a cover but not in this reading, or null), and `cover_blocked` on each
   entry of `toggles` (the cover state that locks it, or null).
 - `simulator` (`cover`, `air_temp`): mock pool only.
 - `equipment`: `{"groups": [{"id", "title", "note", "rows": [{"id", "label", "value",

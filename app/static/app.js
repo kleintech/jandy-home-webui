@@ -98,6 +98,7 @@
     equipMenuBadge: $('equip-menu-badge'),
     settingsBadgeText: $('settings-badge-text'),
     toast: $('toast'),
+    busySay: $('busy-say'),
   };
 
   let state = null;
@@ -368,7 +369,7 @@
 
   // ---------- mutations ----------
   const groups = {
-    mode:    { label: 'switch it',            keys: ['mode'],             req: () => ['/api/mode', { mode: view('mode') }] },
+    mode:    { label: 'switch the hot tub',   keys: ['mode'],             req: () => ['/api/mode', { mode: view('mode') }] },
     light:   { label: 'change the light',     keys: ['light.on'],         req: () => ['/api/light', { on: !!view('light.on') }] },
     color:   { label: 'change the light color', keys: ['light.color', 'light.on'], req: () => ['/api/light/color', { color: view('light.color') }] },
     temp:    { label: 'change Temp Control',  keys: ['temp_control.setting'], req: () => ['/api/temp_control', tempBody()] },
@@ -443,7 +444,7 @@
       g.inflight = false;
       epoch += 1;
       // A Hot Tub On/Off step failure already says what happened ("Hot Tub On stopped at step 2 …").
-      toast(/^(Hot Tub|Spa) (On|Off) /.test(e.message) ? e.message : `Couldn't ${g.label}: ${e.message}`);
+      toast(/^(Hot Tub|Spa) (On|Off) /.test(e.message) ? e.message : `Couldn't ${spaText(g.label)}: ${e.message}`);
       render();
       poll();                                 // re-sync with what actually happened
     }
@@ -1130,7 +1131,10 @@
       const covered = wrongMode ? [] : g.list.filter((t) => !view('tg.' + t.id) && coverBlock(t));
       const msg = $('feat-msg-' + g.id);
       msg.hidden = !wrongMode && !covered.length;
-      if (wrongMode) msg.textContent = spaText(`Disabled while hot tub is ${mode === 'spa' ? 'on' : 'off'}.`);
+      if (wrongMode) {
+        msg.textContent = spaText(`Disabled while hot tub is ${mode === 'spa' ? 'on' : 'off'}.`)
+          + (g.list.some((t) => view('tg.' + t.id)) ? ' What is still on can be turned off.' : '');
+      }
       else if (covered.length) msg.textContent = coverText(coverBlock(covered[0]), covered.length < g.list.length ? covered.map((t) => t.label) : []);
       for (const t of g.list) {
         const b = $('tg-' + t.id);
@@ -1201,6 +1205,9 @@
     // also when another phone started them. Taps meanwhile are ignored (the click handler).
     const spaOn = !modePending && state.busy && state.busy_mode ? state.busy_mode === 'spa' : mode === 'spa';
     renderToggle(el.spaSwitch, spaOn, { enabled: connected, pending: busy });
+    const say = busy ? spaText(spaOn ? 'Turning the hot tub on…' : 'Turning the hot tub off…')
+      : el.busySay.textContent ? spaText(mode === 'spa' ? 'The hot tub is on.' : 'The hot tub is off.') : '';
+    if (el.busySay.textContent !== say) el.busySay.textContent = say;
 
     // light
     const light = state.light || {};
