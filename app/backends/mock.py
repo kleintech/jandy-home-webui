@@ -38,21 +38,56 @@ SAMPLE_HOME = {
 }
 SAMPLE_FIRMWARE = "4.39"
 
-# Owner "Advanced" devices: guest switches are backed by the Snapshot fields, the rest
-# by MockBackend.extra. Labels as the panel would report them.
+# Guest switches backed by Snapshot fields; every other device is in MockBackend.extra.
 GUEST_KEYS = {
     "filter_pump": "pool_pump", "spa_mode": "spa_pump", "spa_heater": "spa_heater",
-    "pool_heater": "pool_heater", "light": "aux_1", "bubbles": "aux_2",
-    "water_features": "aux_3", "spillover": "onetouch_1",
+    "pool_heater": "pool_heater", "light": "aux_1",
 }
-DEVICES = [  # key, label, kind
+HOME = [  # key, label, kind; labels as the panel would report them
     ("pool_pump", "Filter pump", "pump"), ("spa_pump", "Spa mode", "pump"),
     ("spa_heater", "Spa heater", "heater"), ("pool_heater", "Pool heater", "heater"),
+]
+DEVICES = HOME + [
     ("heatpump", "Heat pump", "heatpump"),
     ("aux_1", "Pool Light", "light"), ("aux_2", "Air Blower", "aux"), ("aux_3", "Wtr Feature", "aux"),
     ("aux_4", "Cleaner", "aux"), ("aux_5", "Aux V2", "aux"), ("aux_6", "Aux V3", "aux"),
     ("onetouch_1", "Spillover", "scene"), ("onetouch_2", "All OFF", "scene"),
 ]
+_NO_HEAT_PUMP = {"isheatpumpPresent": False, "isChillAvailable": False}
+_NO_SALT = {"isswcPresent": False}
+# The pretend pools (MOCK_POOL), from the most to the least equipped. `home` replaces
+# fields of SAMPLE_HOME, `state` of the starting Snapshot. The panels without a heater
+# still read "0" for it: that is what a panel with nothing wired to its heater output is
+# expected to say, so it is the owner who has to tell setup.
+POOLS: dict[str, dict] = {
+    # Everything: hot tub, heat pump with chill and gas heater, cover, water features.
+    "full": {"devices": None, "home": {}, "state": {}},
+    # Pool and spa with a spillover, one gas heater.
+    "combo": {
+        "devices": HOME + [
+            ("aux_1", "Pool Light", "light"), ("aux_2", "Cleaner", "aux"), ("aux_3", "Air Blower", "aux"),
+            ("aux_4", "Spillover", "aux"), ("aux_5", "Aux V2", "aux"), ("onetouch_1", "All OFF", "scene")],
+        "home": {"cover_pool": "", "heatpump_info": _NO_HEAT_PUMP, "swc_info": _NO_SALT},
+        "state": {"pool_chill_set": None, "pool_heat_set": 80, "spa_set": 100},
+    },
+    # Just a pool: no spa, no heater.
+    "pool_only": {
+        "devices": [HOME[0], HOME[3],
+                    ("aux_1", "Pool Light", "light"), ("aux_2", "Cleaner", "aux"), ("aux_3", "Aux3", "aux"),
+                    ("aux_4", "Aux V1", "aux"), ("onetouch_1", "All OFF", "scene")],
+        "home": {"system_type": "1", "cover_pool": "", "heatpump_info": _NO_HEAT_PUMP},
+        "state": {"pool_chill_set": None, "spa_present": False, "spa_temp": None, "spa_set": 54},
+    },
+    # A pool heated by a heat pump that can't chill, with a waterfall.
+    "heat_pump": {
+        "devices": [HOME[0], HOME[3], ("heatpump", "Heat pump", "heatpump"),
+                    ("aux_1", "Pool Light", "light"), ("aux_2", "Waterfall", "aux"), ("aux_3", "Cleaner", "aux"),
+                    ("aux_4", "Aux V1", "aux")],
+        "home": {"system_type": "1", "cover_pool": "", "swc_info": _NO_SALT,
+                 "heatpump_info": {**SAMPLE_HOME["heatpump_info"], "isChillAvailable": False}},
+        "state": {"pool_chill_set": None, "spa_present": False, "spa_temp": None, "spa_set": 54},
+    },
+}
 SETPOINT_RANGE = {"min": 34, "max": 104}
 
 # The Settings "Simulator": positions as the `cover_pool` codes a real panel sends.
@@ -60,7 +95,13 @@ SIM_COVER = {"open": "0", "partially_open": "3", "closed": "1"}
 
 
 class MockBackend:
-    def __init__(self, latency: float = 0.0) -> None:
+    def __init__(self, latency: float = 0.0, pool: str = "full") -> None:
+        if pool not in POOLS:
+            raise SystemExit(f"MOCK_POOL={pool!r}: pick one of {', '.join(POOLS)}")
+        preset = POOLS[pool]
+        self.pool = pool
+        self.light_key: str | None = None
+        self._preset_devices = preset["devices"]
         self.latency = latency
         self.calls: list[tuple] = []
         self.state = Snapshot(
@@ -72,21 +113,25 @@ class MockBackend:
             spa_set=101,
             pool_heat_set=84,
             pool_chill_set=90,
-            spillover_available=True,
             light_available=True,
             light_color="White",
             light_colors=list(COLORS),
             light_cycles=True,
         )
+        self.state = replace(self.state, **preset["state"])
         # Edit to try other panel readings (tests and UI work); the switch rows
         # below are filled in from the live mock state on each refresh.
-        self.home = {k: (dict(v) if isinstance(v, dict) else v) for k, v in SAMPLE_HOME.items()}
+        self.home = {k: (dict(v) if isinstance(v, dict) else v) for k, v in {**SAMPLE_HOME, **preset["home"]}.items()}
         # Advanced-only devices (not guest switches), and the heat pump / salt cell.
-        self.extra = {"heatpump": True, "aux_4": False, "aux_5": False, "aux_6": False, "onetouch_2": False}
+        self.extra = {k: k == "heatpump" for k, _, _ in self.devices if k not in GUEST_KEYS.values()}
         self.hp_mode = "heat"
         self.salt = {"pool_pct": 25, "spa_pct": 10, "boost": {
             "status": "off", "hours": 24, "remaining_hours": None, "remaining_mins": None,
             "mode": "pool", "dip_enabled": True}}
+
+    @property
+    def devices(self) -> list[tuple[str, str, str]]:
+        return DEVICES if self._preset_devices is None else self._preset_devices
 
     async def _wait(self) -> None:
         if self.latency:
@@ -109,26 +154,28 @@ class MockBackend:
             "spa_heater": "1" if s.spa_heater else "0",
             "pool_heater": bit(s.pool_heater),
         }
-        aux_on = [name for name, on in [("Pool Light", s.light_on), ("Air Blower", s.bubbles),
-                                        ("Wtr Feature", s.water_features)] if on]
+        def on(kinds: tuple[str, ...]) -> list[str]:
+            return [label for key, label, kind in self.devices if kind in kinds and self._is_on(key)]
         return replace(
             s,
             light_colors=list(s.light_colors),
-            pool_covered=equipment.pool_covered(home),
             pool_cover=equipment.pool_cover(home),
             equipment=equipment.build(home, status="Online", firmware=SAMPLE_FIRMWARE,
-                                      aux_on=aux_on, scenes_on=["Spillover"] if s.spillover else []),
+                                      aux_on=on(("aux", "light")), scenes_on=on(("scene",))),
             advanced=self._advanced(),
         )
 
     # ---- simulator (only this backend has one) ---------------------------------------
 
     def simulator(self) -> dict:
-        """The pretend panel's cover and air temperature, as last set."""
+        """The pretend panel's cover (None: this pool has none) and air temperature, as
+        last set."""
         return {"cover": equipment.pool_cover(self.home), "air_temp": self.state.air_temp}
 
     def simulate(self, *, cover: str | None = None, air_temp: int | None = None) -> None:
         if cover is not None:
+            if equipment.pool_cover(self.home) is None:
+                raise BackendError("this pretend pool has no cover")
             self.home["cover_pool"] = SIM_COVER[cover]
         if air_temp is not None:
             self.state.air_temp = air_temp
@@ -136,7 +183,8 @@ class MockBackend:
     # ---- owner "Advanced" controls ---------------------------------------------------
 
     def switch_keys(self) -> dict[str, str]:
-        return dict(GUEST_KEYS)
+        present = {k for k, _, _ in self.devices}
+        return {n: k for n, k in GUEST_KEYS.items() if k in present}
 
     def _is_on(self, key: str) -> bool:
         for name, k in GUEST_KEYS.items():
@@ -147,23 +195,28 @@ class MockBackend:
     def _advanced(self) -> dict:
         roles = {k: n for n, k in GUEST_KEYS.items()}
         devices = {key: adv.device_entry(key, label, kind, self._is_on(key), roles.get(key))
-                   for key, label, kind in DEVICES}
+                   for key, label, kind in self.devices}
         light_on = self.state.light_on
+        hp, swc = self.home["heatpump_info"], self.home["swc_info"]
+        chill = hp.get("isChillAvailable") is True
         return {
             "devices": devices,
             "heatpump": {"status": "enabled" if self.extra["heatpump"] else "off", "type": "4-wired",
-                         "mode": self.hp_mode, "modes": ["heat", "chill"]},
-            "setpoint_ranges": {"spa": dict(SETPOINT_RANGE), "pool_heat": dict(SETPOINT_RANGE),
-                                "pool_chill": dict(SETPOINT_RANGE)},
+                         "mode": self.hp_mode if chill else None,
+                         "modes": ["heat", "chill"] if chill else []} if "heatpump" in devices else None,
+            "setpoint_ranges": {"spa": dict(SETPOINT_RANGE) if self.state.spa_present else None,
+                                "pool_heat": dict(SETPOINT_RANGE),
+                                "pool_chill": dict(SETPOINT_RANGE) if chill else None},
             "lights": [{"key": "aux_1", "type": "color", "effects": list(COLORS),
                         "effect": self.state.light_color if light_on else None,
                         "brightness": None, "brightness_step": None}],
             "vsp": [],  # like the real panel: no variable-speed pump
-            "salt": {"present": True, "status": "running", "output": self.salt["pool_pct"]},
+            "salt": {"present": swc.get("isswcPresent") is True, "status": "running",
+                     "output": self.salt["pool_pct"]},
         }
 
     async def adv_set_switch(self, key: str, on: bool) -> None:
-        if key not in {k for k, _, _ in DEVICES}:
+        if key not in {k for k, _, _ in self.devices}:
             raise BackendError("the controller has no such device")
         self.calls.append(("adv_set_switch", key, on))
         await self._wait()
@@ -218,6 +271,8 @@ class MockBackend:
         return copy.deepcopy(self.salt)
 
     async def set_switch(self, name: Switch, on: bool) -> None:
+        if name not in self.switch_keys():
+            raise BackendError(f"the controller has no device for {name.replace('_', ' ')}")
         self.calls.append(("set_switch", name, on))
         await self._wait()
         attr = "light_on" if name == "light" else name

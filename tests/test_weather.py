@@ -281,20 +281,6 @@ class TestCache:
 
 # ---------------------------------------------------------------- config + route
 
-def test_env_overrides_and_bad_values_dont_crash(monkeypatch):
-    # Bug: a typo in WEATHER_LAT / WEATHER_TZ crashes app startup, or a half-valid
-    # location is used with a made-up other half.
-    monkeypatch.delenv("WEATHER_ZIP", raising=False)
-    monkeypatch.setenv("WEATHER_LAT", "35.5")
-    monkeypatch.setenv("WEATHER_LON", "not-a-number")
-    monkeypatch.setenv("WEATHER_TZ", "Mars/Olympus")
-    monkeypatch.setenv("WEATHER_LABEL", "Beach house")
-    assert Config.from_env() is None  # no valid location -> weather off
-    monkeypatch.setenv("WEATHER_LON", "-77.0")
-    cfg = Config.from_env()
-    assert (cfg.lat, cfg.lon, cfg.tz, cfg.label) == (35.5, -77.0, weather.DEFAULT_TZ, "Beach house")
-
-
 def test_route_returns_200_unavailable_on_failure(monkeypatch, raw):
     # Bug: weather outage surfaces as a 5xx on the guest page.
     f = Fetcher(raw)
@@ -331,33 +317,24 @@ def test_dst_end_day_window_uses_response_fixed_offset(raw):
     assert first["temp_f"] == round(shifted[key]["temperature_2m"][i], 1)
 
 
-def test_no_location_configured_means_weather_off(monkeypatch):
+def test_no_location_configured_means_weather_off():
     # Bug: shipping the author's home location as a default for everyone who
     # deploys this, or crashing when no location is set.
     import asyncio
 
-    for k in ("WEATHER_LAT", "WEATHER_LON", "WEATHER_ZIP"):
-        monkeypatch.delenv(k, raising=False)
-    assert Config.from_env() is None
-
     async def boom(cfg):
         raise AssertionError("must not fetch without a location")
 
-    svc = WeatherService(None, fetcher=boom)
-    svc.cfg = None
-    assert asyncio.run(svc.get()) == {"available": False}
+    assert asyncio.run(WeatherService(None, fetcher=boom).get()) == {"available": False}
 
 
-def test_zip_is_geocoded_once_then_cached(monkeypatch, raw):
+def test_zip_is_geocoded_once_then_cached(raw):
     # Bug: looking the zip up on every refresh (extra third-party calls), or never
     # resolving it so the forecast request goes out without coordinates.
     import asyncio
     from dataclasses import replace as dc_replace
 
-    monkeypatch.setenv("WEATHER_ZIP", "28411")
-    monkeypatch.delenv("WEATHER_LAT", raising=False)
-    monkeypatch.delenv("WEATHER_LON", raising=False)
-    cfg = Config.from_env()
+    cfg = Config.from_doc({"zip": "28411", "country": "us", "lat": None, "lon": None, "label": ""})
     assert cfg.zip == "28411" and cfg.lat is None
     lookups, fetched_with = [], []
 

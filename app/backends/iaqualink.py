@@ -15,7 +15,6 @@ import asyncio
 import logging
 import os
 import time
-from dataclasses import dataclass
 from typing import get_args
 
 from iaqualink.client import AqualinkClient
@@ -48,42 +47,34 @@ CALL_ERRORS = (AqualinkException, TimeoutError, OSError, ValueError, KeyError, T
 LOGIN_BACKOFF = (60.0, 1800.0)
 
 
-@dataclass(frozen=True)
-class DeviceMap:
-    """Which Jandy device each guest function drives. Each value is a device key
-    (`aux_2`) or a panel label (`Aux V1`, matched case-insensitively)."""
-
-    filter_pump: str = "pool_pump"
-    spa_mode: str = "spa_pump"
-    spa_heater: str = "spa_heater"
-    pool_heater: str = "pool_heater"
-    bubbles: str = "aux_2"
-    water_features: str = "Aux V1"
-    spillover: str = "Spillover"
-    # Empty = the first light the panel reports.
-    light: str = ""
-
-    @classmethod
-    def from_env(cls) -> DeviceMap:
-        d = cls()
-        return cls(**{f: os.environ.get(f"JANDY_{f.upper()}_DEVICE", getattr(d, f)) for f in d.__dataclass_fields__})
+# The panel's own devices behind each guest function. These names are fixed on every
+# iaqua panel; aux circuits are positional and are picked by the owner in Settings.
+DEVICE_KEYS: dict[str, str] = {
+    "filter_pump": "pool_pump",
+    "spa_mode": "spa_pump",
+    "spa_heater": "spa_heater",
+    "pool_heater": "pool_heater",
+}
+# `system_type` in get_home: "0" pool and spa, "1" pool only, "2" two bodies of water.
+POOL_ONLY = "1"
 
 
 class IAqualinkBackend:
-    def __init__(self, username: str, password: str, devices: DeviceMap | None = None,
+    def __init__(self, username: str, password: str,
                  serial: str | None = None, timeout: float = 30) -> None:
         self._username = username
         self._password = password
-        self.map = devices or DeviceMap()
+        self.light_key: str | None = None
         self.serial = serial
         self.timeout = timeout
         self.client: AqualinkClient | None = None
         self.system = None
-        # The API can't report a color light's current effect, so remember what we set.
+        # The API can't report a color light's current effect, so remember what we set
+        # (and on which light: the owner can pick another one while running).
         self._light_effect: str | None = None
+        self._light_effect_key: str | None = None
         # A chill write blanks the value until the next poll; keep the last one.
         self._last_chill: int | None = None
-        self._warned: set[str] = set()
         self._stale = False
         self._login_retry_at = 0.0
         self._login_backoff = 0.0
@@ -101,7 +92,7 @@ class IAqualinkBackend:
             user, pw = os.environ["IAQUALINK_USERNAME"], os.environ["IAQUALINK_PASSWORD"]
         except KeyError as exc:
             raise SystemExit(f"{exc.args[0]} is not set (or use JANDY_BACKEND=mock)") from exc
-        return cls(user, pw, DeviceMap.from_env(), os.environ.get("IAQUALINK_SERIAL") or None)
+        return cls(user, pw, os.environ.get("IAQUALINK_SERIAL") or None)
 
     # ---- connection ----------------------------------------------------------------
 
@@ -131,7 +122,10 @@ class IAqualinkBackend:
         self._login_backoff = 0.0
         iaqua = {k: s for k, s in systems.items() if s.type == "iaqua"}
         if self.serial:
-            self.system = iaqua.get(self.serial)
+            # discover prints only the last 4 characters, so an unambiguous ending will do.
+            match = [s for k, s in iaqua.items() if k == self.serial] or [
+                s for k, s in iaqua.items() if len(self.serial) >= 4 and k.endswith(self.serial)]
+            self.system = match[0] if len(match) == 1 else None
         elif iaqua:
             self.system = next(iter(iaqua.values()))
         if self.system is None:
@@ -215,32 +209,29 @@ class IAqualinkBackend:
 
     # ---- device lookup -------------------------------------------------------------
 
-    def _find(self, ref: str):
-        if not ref:
-            return None
-        devices = self.system.devices
-        if ref in devices:
-            return devices[ref]
-        want = ref.casefold()
-        for dev in devices.values():
-            if str(dev.data.get("label", "")).casefold() == want:
-                return dev
-        if ref not in self._warned:
-            self._warned.add(ref)
-            log.warning("no device matches %r; known: %s", ref, self.describe_devices())
-        return None
+    def _has_spa(self) -> bool:
+        """False on a pool-only panel: it still lists a spa heater and a spa set point,
+        and nothing may be sent to those."""
+        return str((self._home or {}).get("system_type")) != POOL_ONLY
 
-    def describe_devices(self) -> str:
-        return ", ".join(f"{k}={d.data.get('label', '')!r}" for k, d in self.system.devices.items())
+    def _role_device(self, name: str):
+        """The panel device behind a guest switch, or None."""
+        if name == "light":
+            return self._light()
+        if name in ("spa_mode", "spa_heater") and not self._has_spa():
+            return None
+        if name in ("pool_heater", "spa_heater") and not str((self._home or {}).get(name) or "").strip():
+            return None  # blank: the panel has no such output (the library lists it anyway)
+        return self.system.devices.get(DEVICE_KEYS[name])
 
     def _light(self) -> AqualinkLight | None:
-        if self.map.light:
-            dev = self._find(self.map.light)
+        if self.light_key:
+            dev = self.system.devices.get(self.light_key)
             return dev if isinstance(dev, AqualinkLight) else None
         return next((d for d in self.system.devices.values() if isinstance(d, AqualinkLight)), None)
 
     def _switch(self, name: Switch):
-        dev = self._light() if name == "light" else self._find(getattr(self.map, name))
+        dev = self._role_device(name)
         if dev is None:
             raise BackendError(f"the controller has no device for {name.replace('_', ' ')}")
         return dev
@@ -270,8 +261,8 @@ class IAqualinkBackend:
         if self._stale:
             raise StaleData("the controller sent an incomplete update")
 
-        def on(ref: str) -> bool:
-            dev = self._find(ref)
+        def on(name: str) -> bool:
+            dev = self._role_device(name)
             return bool(dev is not None and getattr(dev, "is_on", False))
 
         def temp(key: str) -> int | None:
@@ -291,38 +282,36 @@ class IAqualinkBackend:
 
         light = self._light()
         light_on = bool(light and light.is_on)
-        if not light_on:
+        if not light_on or self._light_effect_key != light.name:
             self._light_effect = None
-        elif isinstance(light, IaquaIclLight) and light.effect in (light.effect_list or []):
+        if light_on and isinstance(light, IaquaIclLight) and light.effect in (light.effect_list or []):
             # ICL zones do report their color; aux color lights don't.
             reported = light.effect
             self._light_effect = WHITE if reported == self._white_effect(light) else reported
+            self._light_effect_key = light.name
         unit = getattr(self.system, "temp_unit", None)
 
         return Snapshot(
             connected=True,
             unit="C" if unit is not None and str(getattr(unit, "value", unit)).upper().startswith("C") else "F",
-            filter_pump=on(self.map.filter_pump),
-            spa_mode=on(self.map.spa_mode),
-            spa_heater=on(self.map.spa_heater),
-            pool_heater=on(self.map.pool_heater),
+            filter_pump=on("filter_pump"),
+            spa_mode=on("spa_mode"),
+            spa_heater=on("spa_heater"),
+            pool_heater=on("pool_heater"),
             spa_temp=temp("spa_temp"),
             pool_temp=temp("pool_temp"),
             air_temp=temp("air_temp"),
             spa_set=temp("spa_set_point"),
             pool_heat_set=temp("pool_set_point"),
             pool_chill_set=chill if chill_dev is not None else None,
-            bubbles=on(self.map.bubbles),
-            water_features=on(self.map.water_features),
-            spillover=on(self.map.spillover),
-            spillover_available=self._find(self.map.spillover) is not None,
+            spa_present=self._has_spa(),
+            heater_present=any(self._role_device(k) is not None for k in ("pool_heater", "spa_heater")),
             light_available=light is not None,
             light_on=light_on,
             light_color=self._light_effect,
             light_colors=self._colors(light),
             # Relay color lights pick a color by switching power on and off; ICL zones don't.
             light_cycles=isinstance(light, IaquaColorLight),
-            pool_covered=equipment.pool_covered(self._home),
             pool_cover=equipment.pool_cover(self._home),
             equipment=self._equipment(),
             advanced=self._advanced(),
@@ -379,10 +368,11 @@ class IAqualinkBackend:
             await self._call(light.turn_on)
         await self._call(lambda: light.set_effect(effect))
         self._light_effect = color
+        self._light_effect_key = light.name
         self._adv_effects[light.name] = effect
 
     async def set_spa_setpoint(self, temp: int) -> None:
-        dev = self.system.devices.get("spa_set_point") if self.system else None
+        dev = self.system.devices.get("spa_set_point") if self.system and self._has_spa() else None
         if not isinstance(dev, AqualinkNumber):
             raise BackendError("the controller has no spa set point")
         await self._call(lambda: dev.set_value(temp))
@@ -426,13 +416,15 @@ class IAqualinkBackend:
         if self.system is None:
             return out
         for name in get_args(Switch):
-            dev = self._light() if name == "light" else self._find(getattr(self.map, name))
+            dev = self._role_device(name)
             if dev is not None:
                 out[name] = dev.name
         return out
 
     def _adv_kind(self, key: str, dev) -> str | None:
         """Which owner switch kind a device is, or None if it isn't one we expose."""
+        if key in ("spa_pump", "spa_heater") and not self._has_spa():
+            return None
         if isinstance(dev, IaquaHeatPump):
             return "heatpump"
         if isinstance(dev, IaquaVSPump):
@@ -529,7 +521,7 @@ class IAqualinkBackend:
             "devices": devices,
             "heatpump": heatpump,
             "setpoint_ranges": {
-                "spa": rng("spa_set_point"),
+                "spa": rng("spa_set_point") if self._has_spa() else None,
                 "pool_heat": rng("pool_set_point"),
                 "pool_chill": rng("pool_chill_set_point"),
             },

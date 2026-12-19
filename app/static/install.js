@@ -84,7 +84,7 @@
     var html =
       '<img class="pwa-nudge-icon" src="/static/icons/icon-192.png" width="44" height="44" alt="">' +
       '<div class="pwa-nudge-body">' +
-      '<h2 class="pwa-nudge-title" id="pwa-nudge-title">Add Pool &amp; Spa to your ' + where + "</h2>";
+      '<h2 class="pwa-nudge-title" id="pwa-nudge-title">Add this page to your ' + where + "</h2>";
     if (mode === "ios") {
       html += '<p class="pwa-nudge-text">Tap ' + SHARE_ICON +
         ' <strong>Share</strong>, then <strong>Add to Home Screen</strong>.</p>';

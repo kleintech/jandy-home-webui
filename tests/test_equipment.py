@@ -100,13 +100,13 @@ def test_abnormal_states_are_flagged():
     assert not any(x["warn"] for x in ok.values())
 
 
-@pytest.mark.parametrize("raw,covered,value", [("1", True, "Closed (covered)"), ("0", False, "Open (uncovered)"),
-                                               ("", None, None), ("3", None, "Partially open"),
-                                               ("7", None, "Partially open (7)")])
-def test_cover_reading(raw, covered, value):
-    # Bug: an unknown/blank cover reading treated as covered (would show the
-    # Spillover hint for no reason), or the reading dropped.
-    assert equipment.pool_covered({"cover_pool": raw}) is covered
+@pytest.mark.parametrize("raw,position,value", [("1", "closed", "Closed (covered)"), ("0", "open", "Open (uncovered)"),
+                                               ("", None, None), ("3", "partially_open", "Partially open"),
+                                               ("7", "partially_open", "Partially open (7)")])
+def test_cover_reading(raw, position, value):
+    # Bug: an unknown/blank cover reading treated as a cover (every toggle the
+    # owner locked would stay locked), or the reading dropped.
+    assert equipment.pool_cover({"cover_pool": raw}) == position
     assert rows(equipment.build({"cover_pool": raw})).get("cover", {}).get("value") == value
 
 
@@ -158,7 +158,7 @@ def test_fixture_panel_exposed_via_state():
     assert r["status"] == {"id": "status", "label": "Controller", "value": "Online", "warn": False}
     assert "spa_mode" not in r and "cover" not in r and "ph" not in r   # blank in fixture
     assert all(x["value"] for x in r.values())
-    assert st["pool"]["covered"] is None and st["pool"]["cover_hint"] is False
+    assert st["pool"]["cover"] is None and st["has"]["cover"] is False
 
 
 def test_refresh_for_equipment_sends_no_commands():
@@ -220,20 +220,20 @@ def test_unreachable_cloud_flags_controller_and_keeps_last_rows():
     assert r["heatpump"]["value"] == "On, idle"
 
 
-def test_cover_hint_follows_cover_pool_and_can_be_turned_off():
-    # Bug: hint shown while uncovered/unknown, or the POOL_COVER_HINT=0 setting ignored.
-    async def go(raw, **kw):
+def test_cover_is_detected_only_where_the_panel_reports_one():
+    # Bug: "Lock when covered" offered on a pool without a cover (it could never
+    # unlock or lock anything), or missing on one that has it.
+    async def go(raw):
         c = FakeCloud()
         c._home("cover_pool")["cover_pool"] = raw
-        _, _, s = await iaqua_service(c, **kw)
+        _, _, s = await iaqua_service(c)
         return s.state()
 
     covered = run(go("1"))
-    assert covered["pool"]["covered"] is True and covered["pool"]["cover_hint"] is True
+    assert covered["has"]["cover"] is True and covered["pool"]["cover"] == "closed"
     assert rows(covered["equipment"])["cover"]["value"] == "Closed (covered)"
-    assert run(go("0"))["pool"]["cover_hint"] is False
-    off = run(go("1", cover_hint=False))
-    assert off["pool"]["covered"] is True and off["pool"]["cover_hint"] is False
+    assert run(go("0"))["has"]["cover"] is True
+    assert run(go(""))["has"]["cover"] is False
 
 
 def test_heatpump_alert_from_library_device_is_flagged():

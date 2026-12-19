@@ -1,4 +1,5 @@
-"""List what your iAqualink panel reports, to fill in the JANDY_*_DEVICE settings.
+"""List what your iAqualink panel reports. Setup in the page doesn't need this; it helps
+when something isn't detected, or to report a panel this app hasn't seen.
 
     IAQUALINK_USERNAME=... IAQUALINK_PASSWORD=... python -m app.discover
     docker compose run --rm pool python -m app.discover
@@ -32,6 +33,9 @@ async def main() -> int:
                 continue
             await system.refresh()
             print(f"  status={system.status.name}  units={getattr(system, 'temp_unit', '?')}")
+            kind = {"0": "pool and spa", "1": "pool only", "2": "two bodies of water"}.get(
+                str(getattr(system, "system_type", None)), "unknown")
+            print(f"  pool type={kind}  heat pump={'yes' if 'heatpump' in system.devices else 'no'}")
             print(f"  {'key':<22} {'label':<20} {'kind':<26} state")
             for key, dev in system.devices.items():
                 kind = type(dev).__name__

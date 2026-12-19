@@ -40,7 +40,7 @@ def backend():
 
 @pytest.fixture
 def client(backend, path):
-    svc = PoolService(backend, poll_seconds=3600, config=ConfigStore(path, Limits(), weather={}))
+    svc = PoolService(backend, poll_seconds=3600, config=ConfigStore(path, Limits()))
     with TestClient(create_app(svc, OwnerGate(PIN, b"secret"))) as c:
         yield unlocked(c)
 
@@ -59,44 +59,47 @@ def switch_calls(backend):
 
 # ---- defaults ------------------------------------------------------------------------
 
-def test_defaults_reproduce_the_env_limits_and_spa_cap(monkeypatch):
-    # Bug: a fresh install (no saved file) ignoring SPA_MAX & co. and running on the
-    # built-in limits, or a Hot Tub On whose spa cap no longer follows SPA_MAX.
+def test_defaults_and_the_old_env_settings_are_ignored_with_a_warning(monkeypatch, caplog):
+    # Bug: a removed variable (SPA_MAX, ...) still half-applied, or dropped without a
+    # word, so the owner thinks an old limit is in force.
     monkeypatch.setenv("JANDY_BACKEND", "mock")
     monkeypatch.setenv("SPA_MAX", "100")
-    monkeypatch.setenv("POOL_HEAT_MIN", "83")
-    monkeypatch.setenv("POOL_HIGH_HEAT_MAX", "97")
+    monkeypatch.setenv("JANDY_BUBBLES_DEVICE", "aux_5")
+    monkeypatch.setenv("WEATHER_ZIP", "12345")
     with TestClient(create_app()) as c:
         d = doc(c)
         assert d["version"] == 0
-        assert d["limits"] == {"spa_min": 80, "spa_max": 100, "pool_heat_min": 83, "pool_heat_max": 92,
-                               "pool_chill_max": 92, "min_spread": 5, "pool_high_heat_max": 97}
+        assert d["limits"] == {"spa_min": 80, "spa_max": 103, "pool_heat_min": 75, "pool_heat_max": 92,
+                               "pool_chill_max": 92, "min_spread": 5, "pool_high_heat_max": 99}
         assert d["hot_tub_on"] == [
             {"action": "switch", "key": "pool_pump", "on": True},
             {"action": "switch", "key": "spa_pump", "on": True},
-            {"action": "spa_setpoint_max", "value": 100},
+            {"action": "spa_setpoint_max", "value": 103},
             {"action": "switch", "key": "spa_heater", "on": True},
         ]
         assert d["hot_tub_off"] == [{"action": "switch", "key": "spa_heater", "on": False},
                                     {"action": "switch", "key": "spa_pump", "on": False}]
-        assert c.post("/api/spa/setpoint", json={"set_temp": 101}).status_code == 409
+        assert d["guest_toggles"][0]["key"] == "aux_2"
+        assert c.get("/api/weather").json() == {"available": False}
+    line = next(r.getMessage() for r in caplog.records if "moved to Settings" in r.getMessage())
+    assert all(k in line for k in ("SPA_MAX", "JANDY_BUBBLES_DEVICE", "WEATHER_ZIP"))
+    assert "12345" not in line
 
 
-def test_default_toggles_come_from_the_device_map(backend, client):
-    # Bug: default guest toggles not driving the JANDY_*_DEVICE devices, or losing the
-    # spillover/water features interlock.
+def test_default_toggles_come_from_the_panel_labels(backend, client):
+    # Bug: default guest toggles on the wrong devices, or losing the spillover/water
+    # features interlock or their cover lock.
     d = doc(client)
-    assert [(t["id"], t["key"], t["label"], t["modes"], t["conflicts"]) for t in d["guest_toggles"]] == [
-        ("bubbles", "aux_2", "Bubbles", ["spa"], []),
-        ("spillover", "onetouch_1", "Spillover", ["pool"], ["water_features"]),
-        ("water_features", "aux_3", "Water Features", ["pool"], ["spillover"]),
+    assert [(t["id"], t["key"], t["label"], t["modes"], t["conflicts"], t["lock_when_covered"]) for t in d["guest_toggles"]] == [
+        ("bubbles", "aux_2", "Bubbles", ["spa"], [], False),
+        ("spillover", "onetouch_1", "Spillover", ["pool"], ["water_features"], True),
+        ("water_features", "aux_3", "Wtr Feature", ["pool"], ["spillover"], True),
     ]
 
 
 def test_default_toggles_follow_the_panel_labels_through_the_real_backend():
-    # Bug: defaults built from the DeviceMap's labels ("Aux V1") instead of the keys
-    # they resolve to, or a toggle offered for a device the panel doesn't have
-    # (the fixture panel has no "Spillover").
+    # Bug: the real backend's labels not reaching the suggestions, or a toggle offered
+    # for a device the panel doesn't have (the fixture panel has no "Spillover").
     cloud = AdvCloud()
     backend = asyncio.run(make_backend(cloud))
     with TestClient(create_app(PoolService(backend, poll_seconds=3600))) as c:
@@ -137,9 +140,9 @@ def test_saved_settings_survive_a_restart(client, path):
     assert put(client, d).status_code == 200
     on_disk = json.loads(path.read_text())
     assert on_disk["version"] == 1 and on_disk["limits"]["spa_max"] == 100
-    again = ConfigStore(path, Limits(), weather={})
+    again = ConfigStore(path, Limits())
     assert again.saved and again.version == 1
-    cfg = again.current({})
+    cfg = again.current(config_store.Detected())
     assert cfg.limits.spa_max == 100 and cfg.guest_toggles[0].label == "Jets"
 
 
@@ -172,8 +175,8 @@ def test_write_is_fsynced_before_the_rename(path, monkeypatch):
     real_fsync, real_replace = os.fsync, os.replace
     monkeypatch.setattr(config_store.os, "fsync", lambda fd: (events.append("fsync"), real_fsync(fd))[1])
     monkeypatch.setattr(config_store.os, "replace", lambda a, b: (events.append("replace"), real_replace(a, b))[1])
-    store = ConfigStore(path, Limits(), weather={})
-    store.save(store.current({}), 0)
+    store = ConfigStore(path, Limits())
+    store.save(store.current(config_store.Detected()), 0)
     assert events[:2] == ["fsync", "replace"]
 
 
@@ -189,7 +192,7 @@ def test_corrupt_or_invalid_file_falls_back_to_defaults(path, content, backend, 
     # an invalid one (inverted limits) being applied.
     path.parent.mkdir(parents=True)
     path.write_text(content)
-    svc = PoolService(backend, poll_seconds=3600, config=ConfigStore(path, Limits(), weather={}))
+    svc = PoolService(backend, poll_seconds=3600, config=ConfigStore(path, Limits()))
     with TestClient(create_app(svc)) as c:
         assert c.get("/api/state").status_code == 200
         d = doc(c)
@@ -203,7 +206,7 @@ def test_unwritable_storage_is_503_and_the_app_keeps_working(backend, tmp_path):
     blocker = tmp_path / "file"
     blocker.write_text("not a directory")
     svc = PoolService(backend, poll_seconds=3600,
-                      config=ConfigStore(blocker / "config.json", Limits(), weather={}))
+                      config=ConfigStore(blocker / "config.json", Limits()))
     with TestClient(create_app(svc, OwnerGate(PIN, b"secret"))) as c:
         unlocked(c)
         d = doc(c)
@@ -258,7 +261,7 @@ def _set(d, dotted, value):
 @pytest.mark.parametrize("field,value,needle", [
     ("limits.spa_min", 104, "limits.spa_min > limits.spa_max"),
     ("limits.spa_max", 110, "limits.spa_max"),
-    ("limits.min_spread", 15, "limits.pool_heat_min + limits.min_spread > limits.pool_chill_max"),
+    ("limits.min_spread", 18, "limits.pool_heat_min + limits.min_spread > limits.pool_chill_max"),
     ("limits.pool_heat_min", "82", "limits.pool_heat_min"),
     ("hot_tub_on.0.key", "aux_99", "hot_tub_on.0.key"),
     ("hot_tub_on.0", {"action": "explode", "key": "aux_2", "on": True}, "hot_tub_on.0"),
@@ -306,14 +309,14 @@ def test_conflicts_are_saved_in_both_directions(client):
 def test_writes_need_the_owner(backend, path, method, url):
     # Bug: any guest on the LAN (or a crafted request) rewriting the limits and the
     # Hot Tub sequence.
-    svc = PoolService(backend, poll_seconds=3600, config=ConfigStore(path, Limits(), weather={}))
+    svc = PoolService(backend, poll_seconds=3600, config=ConfigStore(path, Limits()))
     with TestClient(create_app(svc, OwnerGate(PIN, b"secret"))) as c:
         body = doc(c)
         body["limits"]["spa_max"] = 104
         r = getattr(c, method)(url, json=body if method == "put" else {})
         assert r.status_code == 401
         assert doc(c)["limits"]["spa_max"] == 103
-    svc2 = PoolService(MockBackend(), poll_seconds=3600, config=ConfigStore(path, Limits(), weather={}))
+    svc2 = PoolService(MockBackend(), poll_seconds=3600, config=ConfigStore(path, Limits()))
     with TestClient(create_app(svc2, OwnerGate(None))) as c:
         r = getattr(c, method)(url, json=body if method == "put" else {})
         assert r.status_code == 403
@@ -323,7 +326,7 @@ def test_writes_need_the_owner(backend, path, method, url):
 def test_get_config_is_public(backend, path):
     # Bug: the guest page unable to render (it needs main_page / toggles) until an
     # owner unlocks.
-    svc = PoolService(backend, poll_seconds=3600, config=ConfigStore(path, Limits(), weather={}))
+    svc = PoolService(backend, poll_seconds=3600, config=ConfigStore(path, Limits()))
     with TestClient(create_app(svc, OwnerGate(PIN, b"secret"))) as c:
         assert c.get("/api/config").status_code == 200
 
@@ -351,19 +354,19 @@ def test_renamed_toggle_shows_in_state(client):
     assert (t["id"], t["label"], t["modes"]) == ("bubbles", "Jets", ["spa"])
 
 
-def test_old_endpoints_follow_the_toggle_ids(backend, client):
-    # Bug: the old /api/pool/spillover still driving the env device after the owner
-    # pointed the Spillover toggle elsewhere, or still working once it was removed.
+def test_repointed_and_removed_toggles(backend, client):
+    # Bug: a toggle still driving its default device after the owner pointed it
+    # elsewhere, or still working once it was removed.
     d = edited(client)
     d["guest_toggles"][1]["key"] = "aux_5"
+    backend.home["cover_pool"] = "0"
     put(client, d)
-    assert client.post("/api/pool/spillover", json={"on": True}).status_code == 200
+    assert client.post("/api/toggle", json={"id": "spillover", "on": True}).status_code == 200
     assert ("adv_set_switch", "aux_5", True) in backend.calls
     assert not any(c[0] == "set_switch" for c in backend.calls)
     d = edited(client)
     d["guest_toggles"] = [t for t in d["guest_toggles"] if t["id"] != "bubbles"]
     put(client, d)
-    assert client.post("/api/spa/bubbles", json={"on": True}).status_code == 404
     assert client.post("/api/toggle", json={"id": "bubbles", "on": True}).status_code == 404
 
 
@@ -409,7 +412,7 @@ def cloud():
 def owner(cloud, path):
     backend = asyncio.run(make_backend(cloud))
     svc = PoolService(backend, poll_seconds=3600, stale_retry_seconds=0,
-                      config=ConfigStore(path, Limits(), weather={}))
+                      config=ConfigStore(path, Limits()))
     c = TestClient(create_app(svc, OwnerGate(PIN, b"secret")))
     c.__enter__()
     unlocked(c)
@@ -538,7 +541,7 @@ def test_generic_toggle_on_a_scene_sends_the_onetouch_command(owner, cloud):
 
 def test_weather_location_change_drops_the_cached_forecast(backend, client, monkeypatch):
     # Bug: the weather card keeps showing the old place's forecast (cached for 10
-    # minutes) after the owner changes the location, or keeps using the env one.
+    # minutes) after the owner changes the location.
     from tests.test_weather import FIXTURE, Clock, Fetcher
 
     raw = json.loads(FIXTURE.read_text())
@@ -549,8 +552,10 @@ def test_weather_location_change_drops_the_cached_forecast(backend, client, monk
         fetched.append((cfg.lat, cfg.lon, cfg.label))
         return await base(cfg)
 
-    monkeypatch.setattr(weather, "_service", weather.WeatherService(
-        weather.Config(lat=34.2, lon=-77.8, label="Old"), fetcher=recording, clock=Clock()))
+    monkeypatch.setattr(weather, "_service", weather.WeatherService(fetcher=recording, clock=Clock()))
+    d = edited(client)
+    d["weather"] = {"zip": None, "country": "us", "lat": 34.2, "lon": -77.8, "label": "Old"}
+    assert put(client, d).status_code == 200
     assert client.get("/api/weather").json()["available"] is True
     client.get("/api/weather")
     assert fetched == [(34.2, -77.8, "Old")]  # cached
@@ -625,15 +630,15 @@ def test_generic_toggle_reverse_while_settling_is_refused(owner, cloud):
 def test_store_refuses_a_stale_save_on_its_own(path):
     # Bug: the store trusting its caller's version check, so any other caller (or a
     # refactor of the route) can overwrite a newer document.
-    store = ConfigStore(path, Limits(), weather={})
-    first = store.current({})
+    store = ConfigStore(path, Limits())
+    first = store.current(config_store.Detected())
     store.save(first, 0)
     with pytest.raises(config_store.StaleVersion):
         store.save(first, 0)
     assert store.version == 1
 
 
-def test_zero_spread_is_refused_in_settings_and_env(client, monkeypatch):
+def test_zero_spread_is_refused(client):
     # Bug: min_spread 0 let a guest set heat == chill, so the heat pump heats and
     # chills against itself around one temperature.
     d = edited(client)
@@ -641,7 +646,3 @@ def test_zero_spread_is_refused_in_settings_and_env(client, monkeypatch):
     r = put(client, d)
     assert r.status_code == 422
     assert r.json()["detail"] == "limits.min_spread: must be between 1 and 70"
-    from app.main import limits_from_env
-    monkeypatch.setenv("POOL_MIN_SPREAD", "0")
-    with pytest.raises(SystemExit, match="POOL_MIN_SPREAD < 1"):
-        limits_from_env()

@@ -12,13 +12,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-import os
 import time
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo
-
 
 import httpx
 from fastapi import APIRouter, Request
@@ -93,21 +91,10 @@ def describe(code: Any, is_day: bool = True) -> tuple[str, str]:
     return desc, icon
 
 
-def env_tz() -> str:
-    tz = os.environ.get("WEATHER_TZ") or DEFAULT_TZ
-    if tz != "auto":
-        try:
-            ZoneInfo(tz)
-        except Exception:
-            log.warning("ignoring invalid WEATHER_TZ=%r", tz)
-            tz = DEFAULT_TZ
-    return tz
-
-
 @dataclass(frozen=True)
 class Config:
-    """Where to forecast. No location is built in: set WEATHER_LAT + WEATHER_LON, or
-    WEATHER_ZIP (looked up once at zippopotam.us), or the weather card stays off."""
+    """Where to forecast. No location is built in: the owner sets a zip (looked up once
+    at zippopotam.us) in Settings, or the weather card stays off."""
 
     lat: float | None = None
     lon: float | None = None
@@ -117,43 +104,18 @@ class Config:
     country: str = "us"
 
     @classmethod
-    def from_env(cls) -> "Config | None":
-        def f(name: str) -> float | None:
-            raw = os.environ.get(name)
-            try:
-                v = float(raw) if raw else None
-            except ValueError:
-                v = None
-            if raw and (v is None or not math.isfinite(v)):
-                log.warning("ignoring invalid %s=%r", name, raw)
-                return None
-            return v
-
-        tz = env_tz()
-        label = os.environ.get("WEATHER_LABEL") or ""
-        lat, lon = f("WEATHER_LAT"), f("WEATHER_LON")
-        if lat is not None and lon is not None:
-            return cls(lat=lat, lon=lon, label=label, tz=tz)
-        zip_code = (os.environ.get("WEATHER_ZIP") or "").strip()
-        if zip_code:
-            return cls(label=label, tz=tz, zip=zip_code,
-                       country=(os.environ.get("WEATHER_COUNTRY") or "us").lower())
-        log.info("weather card off: set WEATHER_ZIP or WEATHER_LAT/WEATHER_LON to enable it")
-        return None
-
-    @classmethod
     def from_doc(cls, doc: dict[str, Any] | None) -> "Config | None":
         """From the settings' `weather` section ({zip, country, lat, lon, label});
-        coordinates win over a zip, as with the env vars. None = card off."""
+        coordinates win over a zip. None = card off."""
         if not doc:
             return None
         label = doc.get("label") or ""
         lat, lon = doc.get("lat"), doc.get("lon")
         if lat is not None and lon is not None:
-            return cls(lat=float(lat), lon=float(lon), label=label, tz=env_tz())
+            return cls(lat=float(lat), lon=float(lon), label=label)
         zip_code = (doc.get("zip") or "").strip()
         if zip_code:
-            return cls(label=label, tz=env_tz(), zip=zip_code, country=(doc.get("country") or "us").lower())
+            return cls(label=label, zip=zip_code, country=(doc.get("country") or "us").lower())
         return None
 
     def location(self) -> tuple:
@@ -419,7 +381,7 @@ Fetcher = Callable[[Config], Awaitable[dict[str, Any]]]
 
 
 async def geocode_zip(cfg: Config) -> Config:
-    """Resolve WEATHER_ZIP to coordinates (and a label, unless one was given)."""
+    """Resolve a zip code to coordinates (and a label, unless one was given)."""
     url = GEOCODE_URL.format(country=cfg.country, zip=cfg.zip)
     async with asyncio.timeout(TIMEOUT_SECONDS + 2), httpx.AsyncClient(timeout=TIMEOUT_SECONDS) as client:
         r = await client.get(url)
@@ -448,7 +410,7 @@ class WeatherService:
     def __init__(self, cfg: Config | None = None, fetcher: Fetcher = fetch_open_meteo,
                  clock: Callable[[], float] = time.time,
                  geocoder: Callable[[Config], Awaitable[Config]] = geocode_zip):
-        self.cfg = cfg if cfg is not None else Config.from_env()
+        self.cfg = cfg
         self._fetch = fetcher
         self._geocode = geocoder
         self._clock = clock
@@ -456,8 +418,6 @@ class WeatherService:
         self._raw: dict[str, Any] | None = None
         self._fetched_at: float | None = None   # epoch seconds of last good data
         self._next_try = 0.0                    # epoch seconds; earliest next refresh
-        # Where the env (WEATHER_*) points; used while there are no saved settings.
-        self.base_cfg = self.cfg
         self._loc = self.cfg.location() if self.cfg is not None else None
         self._gen = 0                           # bumped when the location changes
 
@@ -548,12 +508,10 @@ async def weather(request: Request):
     service = get_service()
     try:
         # The location comes from the live settings when the app has them.
-        # Without saved settings that is the env location this service started with.
         svc = getattr(request.app.state, "svc", None)
         store = getattr(svc, "config", None)
         if store is not None and callable(getattr(svc, "app_config", None)):
-            service.set_location(Config.from_doc(svc.app_config().weather.model_dump())
-                                 if store.saved else service.base_cfg)
+            service.set_location(Config.from_doc(svc.app_config().weather.model_dump()))
     except Exception as exc:  # noqa: BLE001 - weather must never raise
         log.warning("weather location from settings failed: %s", exc)
     data = await service.get()

@@ -1,4 +1,8 @@
-# Guest limits and controller wiring. See README.md for every variable.
+# How the app runs. See README.md for every variable.
+# Transitional: newer images ignore the SPA_*, POOL_* and JANDY_*_DEVICE keys (they moved to
+# Settings in the page), but the image pinned in kustomization.yaml still needs them, e.g. to
+# keep Water Features locked under the pool cover. Remove them in the commit that moves the
+# image tag past this one.
 apiVersion: v1
 kind: ConfigMap
 metadata:
