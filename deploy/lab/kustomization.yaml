@@ -11,7 +11,7 @@ images:
   # pushes to the lab registry by hand, then pins it here in a "deploy: pin" PR.
   - name: ghcr.io/kleintech/jandy-home-webui
     newName: registry.lab.kleincogroup.com/jandy-home-webui/pool
-    newTag: 3a196004c0557731d91ae055b507a7cbf6263915
+    newTag: 1f9a3cffa7ab59002ec15baf04c8775ffc1f794d
 patches:
   # pool.lab.kleincogroup.com on the LAN; pool.kleincogroup.com through the Cloudflare
   # Tunnel behind Access.
