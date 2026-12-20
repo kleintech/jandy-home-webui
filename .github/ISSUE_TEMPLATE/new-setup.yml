@@ -1,0 +1,45 @@
+name: It worked (or didn't) on my pool
+description: Tell us how the app does on a pool setup other than the ones already tested.
+labels: [setup report]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The README's "Tested on" section lists the setups tried on a real panel. A report
+        that it works on yours is as useful as one that it doesn't. **Remove your iAqualink
+        email and password, the full serial, the owner PIN and the owner secret** from
+        anything you paste.
+  - type: textarea
+    id: pool
+    attributes:
+      label: Your pool
+      description: |
+        Pool and hot tub or pool only; heater, heat pump (does it chill?), both or neither;
+        cover; salt cell; lights; the switches you gave guests; panel model if you know it.
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: How did it go?
+      options:
+        - Everything I tried worked
+        - Mostly worked (details below)
+        - Something was wrong (details below)
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What you tried, and anything that was wrong or confusing
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The image tag (for example `1.0.0`).
+  - type: textarea
+    id: discover
+    attributes:
+      label: Output of `python -m app.discover`
+      description: "`docker compose run --rm pool python -m app.discover`. Read-only."
+      render: text

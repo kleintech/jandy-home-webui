@@ -1,0 +1,52 @@
+name: Something doesn't work
+description: The page shows the wrong thing, a control does the wrong thing, or the app won't start.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Before you paste anything, remove your iAqualink email and
+        password, the full serial, the owner PIN and the owner secret.** The app's own
+        output (`python -m app.discover`, the log, `/api/state`) never includes them.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Which control or screen, what you did, and what the pool actually did.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The image tag (for example `1.0.0`), or the commit if you built it yourself.
+    validations:
+      required: true
+  - type: dropdown
+    id: run
+    attributes:
+      label: How do you run it?
+      options: [Docker Compose, Kubernetes, uv / Python directly, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: pool
+    attributes:
+      label: Your pool
+      description: |
+        Pool and hot tub or pool only; heater, heat pump (does it chill?), both or neither;
+        cover; salt cell; panel model if you know it.
+  - type: textarea
+    id: discover
+    attributes:
+      label: Output of `python -m app.discover`
+      description: |
+        With Docker Compose: `docker compose run --rm pool python -m app.discover`. It lists
+        what the panel reports and changes nothing.
+      render: text
+  - type: textarea
+    id: log
+    attributes:
+      label: Log lines around the problem
+      description: "`docker compose logs --tail 100 pool`, or `kubectl logs` for the pod."
+      render: text

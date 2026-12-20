@@ -7,7 +7,9 @@ kind: Kustomization
 resources:
   - ../../k8s
 images:
-  - name: registry.lab.kleincogroup.com/jandy-home-webui/pool
+  # The author's lab registry: change newName to yours.
+  - name: ghcr.io/kleintech/jandy-home-webui
+    newName: registry.lab.kleincogroup.com/jandy-home-webui/pool
     newTag: dev-image-tag
 patches:
   - target: {kind: ConfigMap, name: pool-config}
@@ -50,24 +52,13 @@ patches:
       kind: PersistentVolumeClaim
       metadata:
         name: pool-config-data
-  # The short LAN name `pool` belongs to prod.
-  - target: {kind: IngressRoute, name: pool-short-name}
-    patch: |
-      $patch: delete
-      apiVersion: traefik.io/v1alpha1
-      kind: IngressRoute
-      metadata:
-        name: pool-short-name
-  - target: {kind: Middleware, name: pool-short-name}
-    patch: |
-      $patch: delete
-      apiVersion: traefik.io/v1alpha1
-      kind: Middleware
-      metadata:
-        name: pool-short-name
+  # The author's lab: Traefik with a wildcard certificate in its default TLSStore.
   - target: {kind: Ingress, name: pool}
     patch: |
-      - op: replace
+      - op: add
+        path: /spec/ingressClassName
+        value: traefik
+      - op: add
         path: /spec/tls
         value: [{hosts: [pool-dev.lab.kleincogroup.com]}]
       - op: replace

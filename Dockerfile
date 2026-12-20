@@ -6,8 +6,6 @@ FROM ghcr.io/astral-sh/uv:0.12 AS uv
 
 FROM python:${PYTHON_VERSION}-slim AS build
 COPY --from=uv /uv /usr/local/bin/uv
-# git: iaqualink-py is pinned to a git commit (see pyproject.toml).
-RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/venv
 WORKDIR /src
 COPY pyproject.toml uv.lock ./

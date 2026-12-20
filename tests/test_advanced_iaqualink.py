@@ -690,3 +690,17 @@ def test_state_reports_only_the_gate_status(client):
     s = client.get("/api/state").json()
     assert s["advanced"] == {"enabled": True, "unlocked": True}
     assert "switches" not in str(s)
+
+
+def test_refresh_of_a_salt_pool_never_reads_the_salt_cell(cloud):
+    # Bug: iaqualink-py 0.8 sends get_swc_config at the end of every refresh of a pool
+    # with a salt cell: one more cloud request per poll, and a refused one fails the
+    # whole refresh, so guests see "can't reach the pool". The app reads the salt cell
+    # only for Advanced (cached), so the library's own read must stay switched off.
+    assert cloud._home("swc_info")["swc_info"]["isswcPresent"] is True
+    backend = asyncio.run(make_backend(cloud))
+    assert backend.system.has_swc is False  # not known before the first refresh
+    asyncio.run(backend.refresh())
+    asyncio.run(backend.refresh())
+    assert backend.system.has_swc is True  # the library did see the salt cell
+    assert swc_calls(cloud) == []

@@ -189,11 +189,15 @@ wheels = [
 
 [[package]]
 name = "iaqualink"
-version = "0.7.1.dev109+geb1cf63e5"
-source = { git = "https://github.com/flz/iaqualink-py?rev=eb1cf63e5ea89d38aa00d28a0662f60afdfc18ca#eb1cf63e5ea89d38aa00d28a0662f60afdfc18ca" }
+version = "0.8.0"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx", extra = ["http2"] },
     { name = "httpx-ws" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/48/c5/113a434cb1d00445997ac2fc7424a661bab1032eb5bf69b69112090076eb/iaqualink-0.8.0.tar.gz", hash = "sha256:7b37dc4c8c7e88f425bfa3dc2f8017e6941fa78b44af024e5dee02c66359727b", size = 330076, upload-time = "2026-11-23T23:15:30.884Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2e/df/10820c129656326a9fece0376dd3e9e9ba5276a987523feda4c5348d619b/iaqualink-0.8.0-py3-none-any.whl", hash = "sha256:d50ff08af544f6a6891ada373994271ea398d31cf824bdb678e7b261d2017153", size = 95235, upload-time = "2026-11-23T23:15:29.677Z" },
 ]
 
 [[package]]
@@ -216,7 +220,7 @@ wheels = [
 
 [[package]]
 name = "jandy-home-webui"
-version = "0.1.0"
+version = "1.0.0"
 source = { virtual = "." }
 dependencies = [
     { name = "fastapi" },
@@ -233,7 +237,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
-    { name = "iaqualink", git = "https://github.com/flz/iaqualink-py?rev=eb1cf63e5ea89d38aa00d28a0662f60afdfc18ca" },
+    { name = "iaqualink", specifier = ">=0.8.0,<0.9" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
 ]
 

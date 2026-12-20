@@ -37,7 +37,9 @@ tub temperature (103 °F unless you change it); they aren't just limits on the s
 ## Contents
 
 - [What you need](#what-you-need)
+- [Tested on](#tested-on)
 - [Quick start with Docker](#quick-start-with-docker)
+  - [Updating](#updating)
 - [Which setup do you have?](#which-setup-do-you-have)
 - [Configuration reference](#configuration-reference)
   - [Upgrading from environment settings](#upgrading-from-environment-settings)
@@ -70,18 +72,39 @@ tub temperature (103 °F unless you change it); they aren't just limits on the s
 - **Your iAqualink account** email and password. Consider creating a separate iAqualink
   user for this, so you can revoke it on its own.
 - **Something on your home network that runs Docker**, such as a NAS, a Raspberry Pi
-  4/5, a mini PC, or a Kubernetes cluster.
+  4/5 on a 64-bit OS, a mini PC, or a Kubernetes cluster. The published image is for
+  linux/amd64 and linux/arm64.
 - **A panel set to °F.** On a panel set to °C you must change the temperature limits to °C
   in setup, and some things don't work: the
   server refuses set points below 32, and Settings can't save limits below 34.
 
+## Tested on
+
+Version 1.0.0 has run on one real pool: an AquaLink RS panel with iAqualink, a pool and hot
+tub, a heat pump that also chills plus a gas heater, a pool cover, a spillover, a water
+feature and a color light.
+
+Everything else was tested only against the [pretend pools](#which-setup-do-you-have): a
+pool without a hot tub, a pool with no heater, a heat pump only, a heat pump that doesn't
+chill, and calling it "Spa". The Advanced salt cell controls send the commands from the
+iAqualink protocol reference but haven't been tried on a real salt cell. If you run it on a
+different setup, please
+[say how it went](https://github.com/kleintech/jandy-home-webui/issues/new/choose), whether
+it worked or not.
+
 ## Quick start with Docker
 
+You need two files from this repository, `compose.yaml` and `.env.example` (saved as
+`.env`). In an empty folder:
+
 ```bash
-git clone https://github.com/kleintech/jandy-home-webui.git
-cd jandy-home-webui
-cp .env.example .env
+curl -fsSLO https://raw.githubusercontent.com/kleintech/jandy-home-webui/main/compose.yaml
+curl -fsSL -o .env https://raw.githubusercontent.com/kleintech/jandy-home-webui/main/.env.example
 ```
+
+Or clone the repository (`git clone https://github.com/kleintech/jandy-home-webui.git`) and
+run `cp .env.example .env` in it. Either way, `docker compose` downloads the published image,
+`ghcr.io/kleintech/jandy-home-webui`; nothing is built.
 
 In `.env`, set `OWNER_PIN` to 6-12 digits of your choice. It's what lets you, and not your
 guests, set up and change the app. Keep the values without quotes.
@@ -89,7 +112,7 @@ guests, set up and change the app. Keep the values without quotes.
 1. **Try it without touching your pool.** Set `JANDY_BACKEND=mock`, then run:
 
    ```bash
-   docker compose up -d --build
+   docker compose up -d
    ```
 
    Open `http://<that-machine's-IP>:8080` on your phone. Everything works against a
@@ -102,7 +125,7 @@ guests, set up and change the app. Keep the values without quotes.
    `JANDY_BACKEND=iaqualink`, then:
 
    ```bash
-   docker compose up -d --build
+   docker compose up -d
    docker compose logs -f      # look for "using iAqualink system <name>"
    ```
 
@@ -115,7 +138,21 @@ guests, set up and change the app. Keep the values without quotes.
 4. Give the machine a stable IP address or DNS name, and print a
    [QR code](#qr-codes--sign) for your guests.
 
-To update later, run `git pull && docker compose up -d --build`.
+### Updating
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+`compose.yaml` uses the `:1` tag, which always points at the newest 1.x release: fixes and
+new features, but nothing that makes you change your setup. Changes that would are saved for
+a 2.0. Every release is listed in [CHANGELOG.md](CHANGELOG.md) and on the
+[releases page](https://github.com/kleintech/jandy-home-webui/releases). To update only when
+you choose, change the tag in `compose.yaml` to an exact version such as `:1.0.0`.
+
+If you set it up before there were releases, by building it yourself: run `git pull` to get
+the new `compose.yaml`, then the two commands above. Your saved settings are kept; they are
+on the `pool-config` volume, not in the image.
 
 ## Which setup do you have?
 
@@ -403,10 +440,8 @@ The same directory holds `temp_control.json` while the hot tub is on: the pool h
 [Hot Tub Off](#hot-tub-on-and-off) puts back. If it can't be written, that still works until
 a restart.
 
-- **Docker Compose:** `compose.yaml` mounts a named volume `pool-config` at `/data`. When
-  upgrading an install from before Settings existed, run `git pull && docker compose up -d
-  --build`: `--build` rebuilds the image (which creates `/data` owned by the app user),
-  and `up` creates the volume.
+- **Docker Compose:** `compose.yaml` mounts a named volume `pool-config` at `/data`. `up`
+  creates it, as a copy of the image's `/data` (owned by the app user).
 - **Kubernetes:** `k8s/` mounts a PersistentVolumeClaim named `pool-config-data` at `/data`.
   The `deploy/dev/` overlay uses an `emptyDir` instead, so its settings are lost whenever
   the pod is replaced.
@@ -549,7 +584,9 @@ Don't expose the container port directly to the Internet.
 
 ## Deploying on Kubernetes
 
-`k8s/` holds the author's manifests, to copy from. See [docs/kubernetes.md](docs/kubernetes.md).
+`k8s/` is a generic kustomization using the published image: point an overlay of your own at
+it and set your host. See [docs/kubernetes.md](docs/kubernetes.md). `deploy/lab/` is the
+author's own deploy, as a worked example.
 
 ## Security notes
 
@@ -571,7 +608,7 @@ Don't expose the container port directly to the Internet.
 
 ## Development
 
-Needs Python 3.14 (the pinned iaqualink-py commit requires it) and
+Needs Python 3.14 (iaqualink-py 0.8 requires it) and
 [uv](https://docs.astral.sh/uv/).
 
 ```bash
@@ -599,7 +636,8 @@ Where things are:
 
 `tests/test_iaqualink_backend.py` runs the real library against a fake iAqualink cloud
 built from recorded panel responses, so the exact wire commands are checked without a
-pool. CI runs the tests on GitHub-hosted runners.
+pool. CI runs the tests on GitHub-hosted runners. [CONTRIBUTING.md](CONTRIBUTING.md) has the
+pull request rules and how a release is made.
 
 ### HTTP API
 
@@ -646,13 +684,18 @@ In `/api/config`, the High Heat setting is `temp_control.pool_high_heat` (true b
 its cap is `limits.pool_high_heat_max`. `equipment` holds the owner's answers: `spa`, `heater`,
 `light` and `setup_done`.
 
-### Why iaqualink-py is pinned to a commit
+### Why iaqualink-py is capped below 0.9
 
-The PyPI release (0.7.0) sends a chill set point write as `set_temps temp2=…`, which
-overwrites the pool **heat** set point
-([flz/iaqualink-py#274](https://github.com/flz/iaqualink-py/issues/274)). The current
-master sends the heat pump command `setpoint_hpm_temp` instead. Only bump the pin on
-purpose, and rerun the tests when you do.
+`pyproject.toml` asks for `iaqualink>=0.8.0,<0.9`.
+
+- **Not 0.7.0:** it sends a chill set point write as `set_temps temp2=…`, which overwrites the
+  pool **heat** set point
+  ([flz/iaqualink-py#274](https://github.com/flz/iaqualink-py/issues/274)). 0.8.0 sends the
+  heat pump command `setpoint_hpm_temp` instead.
+- **Not 0.9 without a look:** the app hooks into a few of the library's internals (the parse
+  methods, the session request, and since 0.8.0 its salt cell refresh, which the app switches
+  off; see `_attach` in `app/backends/iaqualink.py`). A new minor version can change those,
+  so raise the cap on purpose and rerun the tests when you do.
 
 ## Troubleshooting
 

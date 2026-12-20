@@ -3,29 +3,56 @@
 [Back to the README](../README.md)
 
 `k8s/` is a kustomization (Deployment, Service, Ingress, ConfigMap, and a
-PersistentVolumeClaim `pvc.yaml` for saved Settings) written for the author's home lab, which uses Traefik ingress, wildcard TLS from a default TLSStore, an in-cluster registry and Argo CD. Copy it and change these for your cluster:
+PersistentVolumeClaim `pvc.yaml` for saved Settings) that runs the published image,
+`ghcr.io/kleintech/jandy-home-webui`. It needs one change, the Ingress host, and maybe a
+TLS block. The easiest way is an overlay of your own that leaves this repository's files
+alone:
 
-| File | Change |
+```yaml
+# my-pool/kustomization.yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  # This repository's k8s/ at a release tag (or a path to your clone's k8s/).
+  - https://github.com/kleintech/jandy-home-webui//k8s?ref=v1.0.0
+patches:
+  - target: {kind: Ingress, name: pool}
+    patch: |
+      - op: replace
+        path: /spec/rules/0/host
+        value: pool.your-domain.example
+      # Optional: HTTPS with your certificate's Secret (or leave out secretName if your
+      # ingress controller has a default certificate).
+      - op: add
+        path: /spec/tls
+        value: [{hosts: [pool.your-domain.example], secretName: pool-tls}]
+      # Only if your cluster has no default IngressClass:
+      # - op: add
+      #   path: /spec/ingressClassName
+      #   value: traefik
+```
+
+To update, change `ref=` to the new release (see [CHANGELOG.md](../CHANGELOG.md)); its
+`k8s/` runs that release's image.
+
+Other things you might change in the overlay:
+
+| What | How |
 |---|---|
-| `k8s/kustomization.yaml` | under `images:`, keep `name:` (it's what gets replaced), add `newName: <registry>/jandy-home-webui` and set `newTag` |
-| `k8s/ingress.yaml` | `ingressClassName`, hosts, and TLS (`secretName` if you don't have a default certificate) |
-| `k8s/short-name.yaml` | the short LAN name (`http://pool/` redirects to the HTTPS host) and its target; Traefik-only, so remove it from `kustomization.yaml` otherwise |
-| `k8s/configmap.yaml` | delete any `SPA_*`, `POOL_*` and `JANDY_*_DEVICE` keys left from an older version: this version ignores them (never the owner PIN or secret: this file is in git) |
-| `k8s/pvc.yaml` | `storageClassName`, if you don't want the cluster's default StorageClass |
+| Your own build of the image | under `images:`, `name: ghcr.io/kleintech/jandy-home-webui`, with your `newName` and `newTag` |
+| Storage class of the settings volume | patch `storageClassName` in the `pool-config-data` PVC (`pvc.yaml`); default: the cluster's default StorageClass |
+| Settings such as `POLL_SECONDS` | patch the `pool-config` ConfigMap (`configmap.yaml`). Never put the owner PIN or secret there: this file is in git. Delete any `SPA_*`, `POOL_*` and `JANDY_*_DEVICE` keys left from an unreleased version: they're ignored |
 
-Then build, push and apply:
+Create the namespace and the Secret, then apply:
 
 ```bash
-docker build -t <registry>/jandy-home-webui:<tag> .
-docker push <registry>/jandy-home-webui:<tag>
-
 kubectl create namespace pool
 kubectl -n pool create secret generic iaqualink-credentials \
   --from-literal=IAQUALINK_USERNAME='you@example.com' \
   --from-literal=IAQUALINK_PASSWORD='…' \
   --from-literal=OWNER_PIN='<6-12 digits>' \
   --from-literal=OWNER_SECRET="$(openssl rand -hex 32)"
-kubectl -n pool apply -k k8s/
+kubectl -n pool apply -k my-pool/
 ```
 
 Then open the page and go through setup. To add or change the owner PIN later, edit the same
@@ -50,8 +77,11 @@ kubectl -n pool rollout restart deploy/pool
   there anyway because `local-path` creates its directories mode 0777. On another
   provisioner, check that the pod can write `/data` (Save says "Settings storage isn't
   available" if not). The PVC is annotated so Argo CD never prunes or deletes it.
-- **`deploy/dev/` is an overlay that always runs the mock backend.** Change its host, and set
-  `name:` under `images:` to your `newName` (otherwise the tag below is never filled in). It never loads the
+- **`deploy/lab/` is the author's own deploy**, as a worked example: their registry and
+  image pin, Traefik with a wildcard certificate from its default TLSStore, two hosts, and
+  `short-name.yaml`, which redirects the bare LAN name `http://pool/` to the HTTPS host.
+- **`deploy/dev/` is an overlay that always runs the mock backend.** It's written for the
+  author's lab: change its host, and `newName` under `images:` to your registry. It never loads the
   iAqualink Secret and forces `JANDY_BACKEND=mock`, so you can try changes without touching the pool:
   `kubectl kustomize deploy/dev | sed "s/:dev-image-tag/:<tag>/" | kubectl -n <dev-ns> apply -f -`
   The owner features and the Simulator are read-only there unless you create an optional

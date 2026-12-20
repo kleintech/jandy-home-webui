@@ -287,7 +287,7 @@ def test_serial_never_leaks_through_state():
         c._aux("aux_1")["label"] = "SN1234567"
         b = await make_backend(c)
         b.system = AqualinkSystem.from_data(c, {"device_type": "iaqua", "serial_number": "SN1234567", "name": "P"})
-        b._watch_parses(b.system)
+        b._attach(b.system)
         s = PoolService(b, poll_seconds=3600)
         await s._refresh()
         return s.state()
