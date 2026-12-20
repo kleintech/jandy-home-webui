@@ -7,7 +7,8 @@ resources:
   - ../../k8s
   - short-name.yaml
 images:
-  # Immutable git-SHA tag, never "latest". Built and pushed by hand (docs/kubernetes.md).
+  # Immutable git-SHA tag, never "latest": the author builds from a merge commit and
+  # pushes to the lab registry by hand, then pins it here in a "deploy: pin" PR.
   - name: ghcr.io/kleintech/jandy-home-webui
     newName: registry.lab.kleincogroup.com/jandy-home-webui/pool
     newTag: 3a196004c0557731d91ae055b507a7cbf6263915

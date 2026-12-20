@@ -7,7 +7,8 @@ body:
       value: |
         Thanks for reporting. **Before you paste anything, remove your iAqualink email and
         password, the full serial, the owner PIN and the owner secret.** The app's own
-        output (`python -m app.discover`, the log, `/api/state`) never includes them.
+        output (`python -m app.discover`, the log, `/api/state`) never includes the password,
+        PIN or secret, and shows the email and serial only masked.
   - type: textarea
     id: what
     attributes:

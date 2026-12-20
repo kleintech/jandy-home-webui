@@ -50,7 +50,10 @@ serial, owner PIN and owner secret.
 3. `.github/workflows/release.yaml` checks that the tag, `pyproject.toml`, `k8s/` and the
    changelog agree, runs the tests, pushes `ghcr.io/kleintech/jandy-home-webui:X.Y.Z`
    (and `X.Y`, `X`, `latest`) for amd64 and arm64, and creates the GitHub release from the
-   changelog section.
+   changelog section. Before that last step it checks the image can be pulled without
+   logging in. **On the first release** GitHub may create the package as private, and that
+   check fails: open the package (the repository's Packages link) → Package settings →
+   Change visibility → Public, then re-run the failed job.
 
 Versions follow [semantic versioning](https://semver.org): a major version for anything that
 makes people change their setup (a removed setting, a changed saved-settings format that

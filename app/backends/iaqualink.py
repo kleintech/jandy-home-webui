@@ -150,7 +150,9 @@ class IAqualinkBackend:
         extra cloud request on every poll; and the call isn't guarded, so a panel that
         refuses it (the library notes these commands may live on another host) would
         fail the whole refresh and show guests "can't reach the pool". The app's own
-        salt commands go through _send_session_request, not this method.
+        salt commands go through _send_session_request, not this method. Don't use the
+        library's own salt devices (swc_pool_set_point and friends) either: they rely on
+        this method for fresh values.
         """
         if callable(getattr(system, "get_swc_config", None)):
             async def no_salt_refresh() -> None:

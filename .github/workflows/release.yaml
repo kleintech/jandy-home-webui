@@ -28,7 +28,7 @@ jobs:
           v="${GITHUB_REF_NAME#v}"
           ok=1
           grep -qx "version = \"$v\"" pyproject.toml || { echo "::error::pyproject.toml version is not $v"; ok=0; }
-          grep -qE "^ +newTag: $v\$" k8s/kustomization.yaml || { echo "::error::k8s/kustomization.yaml newTag is not $v"; ok=0; }
+          grep -qxF "    newTag: $v" k8s/kustomization.yaml || { echo "::error::k8s/kustomization.yaml newTag is not $v"; ok=0; }
           grep -q "^## \[$v\] - " CHANGELOG.md || { echo "::error::CHANGELOG.md has no '## [$v] - <date>' section"; ok=0; }
           [ "$ok" = 1 ]
       - uses: astral-sh/setup-uv@v7
@@ -52,6 +52,9 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta
         uses: docker/metadata-action@v6
+        env:
+          # The package page reads its description from the multi-arch index.
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
@@ -80,6 +83,26 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v5
+      # A new GHCR package can start out private even for a public repo; then every
+      # README user gets "denied". Fail here, before the release is announced. Fix: the
+      # package's settings -> Change visibility -> Public, then re-run this job.
+      - name: Image can be pulled without logging in
+        run: |
+          # True if the manifest can be fetched with an anonymous token, as `docker pull`
+          # does when logged out.
+          anon_pull_ok() {
+            local token
+            token=$(curl -fsS "https://ghcr.io/token?scope=repository:$1:pull" | jq -r .token) || return 1
+            [ -n "$token" ] && [ "$token" != null ] || return 1
+            curl -fsS -o /dev/null -H "Authorization: Bearer $token" \
+              -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" \
+              "https://ghcr.io/v2/$1/manifests/$2"
+          }
+          v="${GITHUB_REF_NAME#v}"
+          if ! anon_pull_ok "$GITHUB_REPOSITORY" "$v"; then
+            echo "::error::ghcr.io/${GITHUB_REPOSITORY}:${v} isn't publicly pullable: make the package public (package settings -> Change visibility), then re-run this job"
+            exit 1
+          fi
       - name: Create the release from CHANGELOG.md
         env:
           GH_TOKEN: ${{ github.token }}
