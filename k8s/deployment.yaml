@@ -33,7 +33,7 @@ spec:
       containers:
         - name: pool
           # Tag is set in kustomization.yaml.
-          image: registry.lab.kleincogroup.com/jandy-home-webui/pool
+          image: ghcr.io/kleintech/jandy-home-webui
           ports:
             - name: http
               containerPort: 8080

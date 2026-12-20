@@ -1,7 +1,40 @@
-# The author's own deploy (Argo CD app `pool` in kleintech/lab-k3s points here). For now it
-# is exactly k8s/; the lab-specific hosts, registry and image pin move here next, so that
-# k8s/ can become a generic example for everyone else.
+# The author's own deploy (Argo CD app `pool` in kleintech/lab-k3s points here): the
+# generic k8s/ plus the lab's registry, image pin, hosts (Traefik with a wildcard
+# certificate from its default TLSStore, so no secretName) and the short LAN name.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../k8s
+  - short-name.yaml
+images:
+  # Immutable git-SHA tag, never "latest": the author builds from a merge commit and
+  # pushes to the lab registry by hand, then pins it here in a "deploy: pin" PR.
+  - name: ghcr.io/kleintech/jandy-home-webui
+    newName: registry.lab.kleincogroup.com/jandy-home-webui/pool
+    newTag: 3a196004c0557731d91ae055b507a7cbf6263915
+patches:
+  # pool.lab.kleincogroup.com on the LAN; pool.kleincogroup.com through the Cloudflare
+  # Tunnel behind Access.
+  - target: {kind: Ingress, name: pool}
+    patch: |
+      - op: add
+        path: /spec/ingressClassName
+        value: traefik
+      - op: add
+        path: /spec/tls
+        value: [{hosts: [pool.lab.kleincogroup.com, pool.kleincogroup.com]}]
+      - op: replace
+        path: /spec/rules
+        value:
+          - host: pool.lab.kleincogroup.com
+            http:
+              paths:
+                - path: /
+                  pathType: Prefix
+                  backend: {service: {name: pool, port: {number: 80}}}
+          - host: pool.kleincogroup.com
+            http:
+              paths:
+                - path: /
+                  pathType: Prefix
+                  backend: {service: {name: pool, port: {number: 80}}}

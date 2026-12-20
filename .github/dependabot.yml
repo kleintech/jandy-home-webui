@@ -1,0 +1,27 @@
+# Monthly, grouped, so updates arrive as a few PRs rather than many. CI runs the tests on
+# each. iaqualink is capped below 0.9 in pyproject.toml on purpose (see README.md, "Why
+# iaqualink-py is capped"), so Dependabot is told to leave its minor and major versions
+# alone: a new one needs a look by hand, and the tests' fake cloud wouldn't catch it.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule: {interval: monthly}
+    ignore:
+      - dependency-name: iaqualink
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+    groups:
+      python:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: monthly}
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /
+    schedule: {interval: monthly}
+    groups:
+      docker:
+        patterns: ["*"]

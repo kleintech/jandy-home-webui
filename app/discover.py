@@ -15,6 +15,7 @@ import sys
 
 from iaqualink.client import AqualinkClient
 from iaqualink.device import AqualinkLight, AqualinkSwitch
+from iaqualink.exception import AqualinkException, AqualinkServiceUnauthorizedException
 
 
 async def main() -> int:
@@ -23,6 +24,18 @@ async def main() -> int:
     except KeyError as exc:
         print(f"set {exc.args[0]}", file=sys.stderr)
         return 2
+    try:
+        return await _list(user, pw)
+    except AqualinkServiceUnauthorizedException:
+        print("iAqualink rejected the username/password (the same login as the iAqualink app)",
+              file=sys.stderr)
+        return 1
+    except AqualinkException as exc:
+        print(f"couldn't read from iAqualink: {exc}", file=sys.stderr)
+        return 1
+
+
+async def _list(user: str, pw: str) -> int:
     async with AqualinkClient(user, pw) as client:
         systems = await client.get_systems()
         for serial, system in systems.items():

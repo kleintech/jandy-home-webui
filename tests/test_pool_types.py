@@ -584,3 +584,26 @@ def test_heat_pump_that_only_heats_is_just_heat(pool):
     c = pool("full", heater=False, chiller=False)
     assert tc(c)["labels"]["maintain"] == "Heat"
     configure(c, limits={"pool_heat_min": 89, "pool_heat_max": 95})  # + spread 5 > chill 92
+
+
+def test_discover_wrong_password_is_a_message_not_a_traceback(monkeypatch, capsys):
+    # Bug: a new user runs `python -m app.discover` with the .env.example placeholder login
+    # and gets a library stack trace instead of being told the login was rejected.
+    import app.discover as discover
+    from iaqualink.exception import AqualinkServiceUnauthorizedException
+
+    class Rejecting:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            raise AqualinkServiceUnauthorizedException("401")
+
+        async def __aexit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(discover, "AqualinkClient", Rejecting)
+    monkeypatch.setenv("IAQUALINK_USERNAME", "you@example.com")
+    monkeypatch.setenv("IAQUALINK_PASSWORD", "change-me")
+    assert asyncio.run(discover.main()) == 1
+    assert "rejected the username/password" in capsys.readouterr().err

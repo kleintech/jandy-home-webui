@@ -4,8 +4,8 @@
 # Traefik node, added only AFTER this route answers 302 (until then the lab's blanket
 # HTTP->HTTPS 301 to https://pool/ applies, and browsers cache it for good):
 #   curl -sI -H 'Host: pool' http://<traefik-node>/
-# Traefik-specific (IngressRoute/Middleware CRDs); drop this file from
-# kustomization.yaml if you don't use Traefik or don't want a short name.
+# Traefik-specific (IngressRoute/Middleware CRDs). To use the idea elsewhere, copy this file
+# into your own overlay and change the target host.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:

@@ -133,7 +133,32 @@ class IAqualinkBackend:
             found = ", ".join(f"…{k[-4:]} ({s.type})" for k, s in systems.items()) or "none"
             raise BackendError(f"no iaqua system on this account (found: {found})")
         log.info("using iAqualink system %s (%s)", self.system.name, self.system.type)
-        self._watch_parses(self.system)
+        self._attach(self.system)
+
+    def _attach(self, system) -> None:
+        """Hook into the library's system object before its first refresh."""
+        self._watch_parses(system)
+        self._skip_library_salt_refresh(system)
+
+    @staticmethod
+    def _skip_library_salt_refresh(system) -> None:
+        """Keep iaqualink-py from reading the salt cell on every refresh.
+
+        Since 0.8.0 the library sends get_swc_config at the end of every refresh of a
+        system with a salt cell. This app reads the salt cell only for Advanced, and
+        caches it (app/advanced.py), so that would be an
+        extra cloud request on every poll; and the call isn't guarded, so a panel that
+        refuses it (the library notes these commands may live on another host) would
+        fail the whole refresh and show guests "can't reach the pool". The app's own
+        salt commands go through _send_session_request, not this method. Don't use the
+        library's own salt devices (swc_pool_set_point and friends) either: they rely on
+        this method for fresh values.
+        """
+        if callable(getattr(system, "get_swc_config", None)):
+            async def no_salt_refresh() -> None:
+                return None
+
+            system.get_swc_config = no_salt_refresh
 
     def _watch_parses(self, system) -> None:
         """Flag replies the library silently ignores.

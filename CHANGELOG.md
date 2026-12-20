@@ -1,0 +1,39 @@
+# Changelog
+
+What changed in each release. Versions follow [semantic versioning](https://semver.org)
+(see CONTRIBUTING.md, "Releasing"); the HTTP API isn't covered and can change in any release.
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-20
+
+The first release. A phone-sized page for guests to run a Jandy iAqualink pool and hot tub,
+with the owner's settings behind a PIN.
+
+- **Works with other setups than the author's:** pool and hot tub, pool only, a gas heater, a
+  heat pump (with or without chilling), both, or neither. First-run setup reads what the panel
+  reports and asks about the rest; everything is changeable later in Settings.
+- **Guest controls:** the Hot Tub switch, Temp Control (Off, Maintain, High Heat or Heat, by
+  what the pool has), set points within the owner's limits, the light and its color, and the
+  switches the owner picks, grouped by Pool and Hot Tub, with the reason when one can't be used
+  right now. Optional pool cover lock per switch, and a 6-hour weather forecast.
+- **Owner features** behind `OWNER_PIN`: Settings, Advanced controls for every device on the
+  panel, a read-only Equipment status, and printable QR codes. "Hot Tub" or "Spa", as you
+  prefer.
+- **Published image** for linux/amd64 and linux/arm64:
+  `ghcr.io/kleintech/jandy-home-webui:1.0.0`. `compose.yaml` uses it, so trying the app
+  no longer needs a clone or a build.
+- **iaqualink-py 0.8.0 from PyPI** instead of a pinned git commit (0.8.0 has the chill set
+  point fix the commit was pinned for). The app keeps the library from reading the salt cell
+  on every refresh, which 0.8.0 started doing.
+- **`k8s/` is a generic example** (the published image, a placeholder host, no Traefik
+  specifics). The author's own deploy moved to `deploy/lab/`.
+
+### Upgrading from an unreleased version
+
+- The settings that moved into the page (`SPA_*`, `POOL_*`, `JANDY_*_DEVICE`, `WEATHER_*`,
+  `POOL_COVER_HINT`) are ignored, and the log names any still set. See the README,
+  "Upgrading from environment settings": save your Settings once **before** upgrading if
+  you haven't yet.
+- If you deployed from `k8s/`, it no longer has the author's hosts, registry or the short
+  `http://pool/` redirect: keep your own overlay (see docs/kubernetes.md).

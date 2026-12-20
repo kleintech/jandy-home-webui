@@ -102,7 +102,7 @@ async def make_backend(cloud: FakeCloud) -> IAqualinkBackend:
     b = IAqualinkBackend("u", "p")
     b.client = cloud
     b.system = AqualinkSystem.from_data(cloud, {"device_type": "iaqua", "serial_number": "SN1", "name": "Pool"})
-    b._watch_parses(b.system)
+    b._attach(b.system)
     return b
 
 

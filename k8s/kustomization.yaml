@@ -1,4 +1,7 @@
-# Prod (Argo CD or `kubectl -n pool apply -k k8s/`); dev uses deploy/dev. No namespace here.
+# A generic example: `kubectl -n pool apply -k k8s/` after creating the Secret
+# (docs/kubernetes.md). Better: keep your own overlay that lists `../k8s` (or this
+# repo's k8s/ at a release tag) as a resource and patches the Ingress host. No namespace
+# here. The author's own deploy is deploy/lab/.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -7,8 +10,7 @@ resources:
   - deployment.yaml
   - service.yaml
   - ingress.yaml
-  - short-name.yaml
 images:
-  # Immutable git-SHA tag, never "latest".
-  - name: registry.lab.kleincogroup.com/jandy-home-webui/pool
-    newTag: 3a196004c0557731d91ae055b507a7cbf6263915
+  # A released version (see CHANGELOG.md); never "latest".
+  - name: ghcr.io/kleintech/jandy-home-webui
+    newTag: 1.0.0
