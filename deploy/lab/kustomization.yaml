@@ -1,0 +1,7 @@
+# The author's own deploy (Argo CD app `pool` in kleintech/lab-k3s points here). For now it
+# is exactly k8s/; the lab-specific hosts, registry and image pin move here next, so that
+# k8s/ can become a generic example for everyone else.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../k8s
