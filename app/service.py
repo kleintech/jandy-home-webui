@@ -94,7 +94,7 @@ SCENE_TOGGLE_WARNING = "OneTouch scenes can switch pumps and heaters; guests wil
 class PoolService:
     def __init__(self, backend: Backend, limits: Limits | None = None, poll_seconds: float = 15,
                  settle_seconds: float = SETTLE_SECONDS, stale_retry_seconds: float = STALE_RETRY_SECONDS,
-                 idle_seconds: float = IDLE_SECONDS,
+                 idle_seconds: float = IDLE_SECONDS, idle_poll_seconds: float = 0,
                  config: ConfigStore | None = None) -> None:
         self.backend = backend
         # Live settings (limits, Hot Tub sequences, guest toggles, weather). Without a
@@ -103,8 +103,13 @@ class PoolService:
         # What the pool has, from the last good refresh (kept while it's unreachable).
         self.detected = Detected()
         self.idle_seconds = idle_seconds
+        # With nobody watching, still refresh this often (0 = not at all), so /metrics
+        # has readings to record. Never faster than poll_seconds.
+        self.idle_poll_seconds = max(idle_poll_seconds, poll_seconds) if idle_poll_seconds > 0 else 0
         self._last_viewer = float("-inf")
         self._last_refresh = float("-inf")
+        # When a refresh last succeeded with the panel online (monotonic).
+        self.last_ok = float("-inf")
         # Commands waiting for (or holding) the lock; page polls never queue behind them.
         self._cmd_pending = 0
         self.settle_seconds = settle_seconds
@@ -149,15 +154,15 @@ class PoolService:
     def _viewed_recently(self) -> bool:
         return time.monotonic() - self._last_viewer <= self.idle_seconds
 
-    def _due(self) -> bool:
-        return time.monotonic() - self._last_refresh >= self.poll_seconds
+    def _due(self, interval: float | None = None) -> bool:
+        return time.monotonic() - self._last_refresh >= (self.poll_seconds if interval is None else interval)
 
-    async def _refresh_if_due(self) -> None:
-        if self._lock.locked() or self._cmd_pending or not self._due():
+    async def _refresh_if_due(self, interval: float | None = None) -> None:
+        if self._lock.locked() or self._cmd_pending or not self._due(interval):
             return  # a command or another refresh is running and will update state
         try:
             async with self._lock:
-                if self._due():
+                if self._due(interval):
                     await self._refresh()
         except asyncio.CancelledError:
             raise
@@ -169,6 +174,8 @@ class PoolService:
             await asyncio.sleep(self.poll_seconds / 3)
             if self._viewed_recently():
                 await self._refresh_if_due()
+            elif self.idle_poll_seconds:
+                await self._refresh_if_due(self.idle_poll_seconds)
 
     async def viewer_state(self) -> dict[str, Any]:
         """State for a page poll: marks someone as watching, and if the last
@@ -194,6 +201,7 @@ class PoolService:
         self.snap = self._overlay_commanded(snap)
         self.updated_at = datetime.now(UTC)
         if snap.connected:
+            self.last_ok = time.monotonic()
             self._detect()
         return self.snap
 

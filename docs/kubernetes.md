@@ -94,6 +94,45 @@ kubectl -n pool rollout restart deploy/pool
     --from-literal=OWNER_SECRET="$(openssl rand -hex 32)"
   ```
 
+## Temperature history
+
+To record the temperatures in Prometheus (see the README's
+[Temperature history](../README.md#temperature-history-prometheus)), turn on polling while
+nobody has the page open and, with the Prometheus Operator, add a ServiceMonitor to the
+overlay:
+
+```yaml
+# my-pool/kustomization.yaml: add these to the overlay above
+resources:
+  - servicemonitor.yaml
+patches:
+  - target: {kind: ConfigMap, name: pool-config}
+    patch: |
+      - op: add
+        path: /data/IDLE_POLL_SECONDS
+        value: "300"
+```
+
+```yaml
+# my-pool/servicemonitor.yaml
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: pool
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pool
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 60s
+```
+
+Your Prometheus may only pick up ServiceMonitors with a certain label (the
+kube-prometheus-stack chart's default is `release: <its release name>`); add it under
+`metadata.labels` if so.
+
 ## Pretend pools
 
 `deploy/mocks/` runs four pretend pools side by side, one for each kind in

@@ -5,6 +5,11 @@ What changed in each release. Versions follow [semantic versioning](https://semv
 
 ## [Unreleased]
 
+- **Temperature history:** `GET /metrics` serves the water, air and set point temperatures
+  and the main equipment for Prometheus, leaving a reading out when it would be wrong (old, or
+  no water moving past the sensor). New `IDLE_POLL_SECONDS` keeps polling while nobody has the
+  page open, so the history has no gaps; off by default.
+
 ## [1.0.0] - 2026-12-20
 
 The first release. A phone-sized page for guests to run a Jandy iAqualink pool and hot tub,

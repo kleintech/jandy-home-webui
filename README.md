@@ -54,6 +54,7 @@ tub temperature (103 °F unless you change it); they aren't just limits on the s
   - [QR codes & sign](#qr-codes--sign)
   - [Equipment status](#equipment-status)
 - [Safety, and how it talks to the Jandy](#safety-and-how-it-talks-to-the-jandy)
+- [Temperature history (Prometheus)](#temperature-history-prometheus)
 - [Add to Home Screen](#add-to-home-screen)
 - [Remote access](#remote-access)
 - [Deploying on Kubernetes](#deploying-on-kubernetes)
@@ -206,6 +207,7 @@ ConfigMap and Secret on Kubernetes. Everything about your pool is in the page's
 | `CONFIG_PATH` | `/data/config.json` | where the Settings saved from the page are kept (see [Where settings are saved](#where-settings-are-saved)) |
 | `POLL_SECONDS` | `15` | how often to poll iAqualink while someone has the page open |
 | `IDLE_SECONDS` | `60` | stop polling this long after the last page request |
+| `IDLE_POLL_SECONDS` | `0` (off) | while nobody has the page open, still poll this often (never faster than `POLL_SECONDS`), so [`/metrics`](#temperature-history-prometheus) has readings to record. `300` is a reasonable value |
 | `PORT` | `8080` | listen port inside the container |
 | `LOG_LEVEL` | `INFO` | log verbosity |
 | `JANDY_BACKEND` | `iaqualink` | `mock` runs an in-memory pretend pool |
@@ -541,12 +543,42 @@ showing their age. The view never includes serials, account details or session I
 - **It only polls while someone is looking.** Open pages ask the server for state every
   5 seconds; hidden tabs stop asking. The server polls iAqualink at most every
   `POLL_SECONDS`, and only if a page has asked within the last `IDLE_SECONDS`. When nobody
-  is looking it doesn't poll at all, and the first page to open gets a fresh refresh
-  before its answer.
+  is looking it doesn't poll at all (unless you set `IDLE_POLL_SECONDS`, for temperature
+  history), and the first page to open gets a fresh refresh before its answer.
 - **A wrong password backs off** (1 minute, doubling up to 30) instead of retrying on
   every poll, so your account doesn't get locked.
 - **Run only one instance.** It serializes commands to your pool, and two copies would
   race each other's toggles.
+
+## Temperature history (Prometheus)
+
+`GET /metrics` serves the readings in the Prometheus text format, for a graph of the pool and
+hot tub over time in Grafana or similar. Set `IDLE_POLL_SECONDS` (say `300`) as well: without
+it the app only polls while someone has the page open, and the history has gaps wherever
+nobody was looking. A scrape never counts as someone looking, so it never makes the app poll.
+
+| Metric | Labels | Value |
+|---|---|---|
+| `jandy_up` | | 1 if the last good reading is recent and the panel is online |
+| `jandy_last_refresh_timestamp_seconds` | | Unix time of the last good reading (for an alert) |
+| `jandy_water_temperature` | `body` (`pool`, `spa`), `unit` (`F`, `C`) | water temperature |
+| `jandy_air_temperature` | `unit` | air temperature at the panel |
+| `jandy_set_point` | `set_point` (`spa`, `pool_heat`, `pool_chill`), `unit` | set points; `pool_chill` only on a pool that chills |
+| `jandy_equipment_on` | `equipment` (`filter_pump`, `spa_mode`, `spa_heater`, `pool_heater`) | 1 if on |
+
+A reading is left out, not repeated, when it would be wrong, so a graph shows a gap rather
+than a flat line:
+
+- **The last good reading is old** (more than 3 poll intervals: `IDLE_POLL_SECONDS`, or
+  `POLL_SECONDS` when that's off). The cloud is unreachable, or nobody is polling.
+  `jandy_up` is 0.
+- **No water is moving past the sensor.** The pool's water temperature is only reported
+  while the filter pump runs in pool mode, and the hot tub's only in spa mode. With the pump
+  off, the sensor reads the still water in the pipe.
+
+On Kubernetes with the Prometheus Operator, a ServiceMonitor on the `pool` Service's `http`
+port with path `/metrics` is all it takes; [docs/kubernetes.md](docs/kubernetes.md#temperature-history) has one. The route has no login,
+like the page, and shows nothing the page doesn't.
 
 ## Add to Home Screen
 
@@ -656,6 +688,7 @@ its new state. A request the house rules don't allow gets a 409 with the reason 
 | `POST /api/light`, `POST /api/light/color` | `{"on": true}`, `{"color": "White"}` | the light |
 | `POST /api/toggle` | `{"id": "spillover", "on": true}` | a guest toggle |
 | `GET /api/weather` | | the forecast |
+| `GET /metrics` | | readings for Prometheus (see [Temperature history](#temperature-history-prometheus)) |
 | `GET /api/config` | | the Settings (without the weather location unless unlocked) |
 | `PUT /api/config`, `POST /api/config/reset` | the whole document; `{}` | save or reset Settings. Owner only |
 | `POST /api/simulator` | `cover` (`"open"`, `"partially_open"`, `"closed"`) and/or `air_temp` (-20 to 120) | mock pool only (404 on a real one). Owner only |

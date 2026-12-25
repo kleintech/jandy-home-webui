@@ -1,0 +1,183 @@
+"""/metrics (Prometheus) and the idle poll that feeds it. Each test names the bug it
+would catch."""
+import asyncio
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.backends.base import BackendError
+from app.backends.mock import MockBackend
+from app import metrics
+from app.main import create_app
+from app.service import PoolService
+from tests.test_pool_types import configure, open_client
+
+
+def samples(text: str) -> dict[str, float]:
+    """{'name{labels}': value} for every sample line."""
+    out = {}
+    for line in text.splitlines():
+        if line and not line.startswith("#"):
+            key, value = line.rsplit(" ", 1)
+            out[key] = float(value)
+    return out
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    import app.service as service
+
+    t = {"now": 1000.0}
+    monkeypatch.setattr(service.time, "monotonic", lambda: t["now"])
+    return t
+
+
+def make(backend=None, **kw):
+    backend = backend or MockBackend()
+    refreshes = []
+    orig = backend.refresh
+
+    async def counting():
+        refreshes.append(1)
+        return await orig()
+
+    backend.refresh = counting
+    return PoolService(backend, **{"poll_seconds": 15, "idle_seconds": 60, **kw}), refreshes
+
+
+def scrape(svc):
+    with TestClient(create_app(svc)) as c:
+        r = c.get("/metrics")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/plain; version=0.0.4")
+    return samples(r.text)
+
+
+class TestReadings:
+    def test_pool_mode_reports_pool_water_air_set_points_and_equipment(self):
+        # Bug: the scrape missing the readings the dashboard graphs, or under other names.
+        m = scrape(make()[0])
+        assert m["jandy_up"] == 1
+        assert m['jandy_water_temperature{body="pool",unit="F"}'] == 84
+        assert m['jandy_air_temperature{unit="F"}'] == 78
+        assert m['jandy_set_point{set_point="spa",unit="F"}'] == 101
+        assert m['jandy_set_point{set_point="pool_heat",unit="F"}'] == 84
+        assert m['jandy_equipment_on{equipment="filter_pump"}'] == 1
+        assert m['jandy_equipment_on{equipment="spa_mode"}'] == 0
+
+    def test_spa_reading_left_out_in_pool_mode(self):
+        # Bug: graphing the hot tub's last reading (the mock keeps 97) while no water
+        # flows through it, a flat line that looks real.
+        m = scrape(make()[0])
+        assert not any('body="spa"' in k for k in m)
+
+    def test_spa_mode_reports_spa_water_not_pool(self):
+        # Bug: in spa mode the valves send the water to the hot tub, so the pool
+        # sensor reads hot tub water; recording it as the pool's spikes the pool graph.
+        backend = MockBackend()
+        backend.state.spa_mode = True
+        m = scrape(make(backend)[0])
+        assert m['jandy_water_temperature{body="spa",unit="F"}'] == 97
+        assert not any('body="pool"' in k for k in m)
+
+    def test_pump_off_reports_no_water_temperature(self):
+        # Bug: the sensor sits in still pipe with the pump off; its reading drifts to
+        # the air temperature and would graph as the pool cooling down.
+        backend = MockBackend()
+        backend.state.filter_pump = False
+        m = scrape(make(backend)[0])
+        assert not any(k.startswith("jandy_water_temperature") for k in m)
+        assert m['jandy_air_temperature{unit="F"}'] == 78
+
+    def test_no_chill_set_point_when_owner_says_no_chiller(self, tmp_path):
+        # Bug: a chill set point graphed for a pool the owner said can't chill (the
+        # panel still reports one), unlike the page, which hides it.
+        c = open_client(MockBackend(), tmp_path / "c.json")
+        configure(c, equipment={"chiller": False})
+        m = samples(c.get("/metrics").text)
+        c.__exit__(None, None, None)
+        assert not any("pool_chill" in k for k in m)
+        assert m['jandy_set_point{set_point="pool_heat",unit="F"}'] == 84
+
+
+class TestStale:
+    def test_old_snapshot_reports_down_and_no_readings(self, clock):
+        # Bug: with the cloud unreachable (or nobody polling), the last snapshot is
+        # scraped every 30 s forever, a flat line no one can tell from real data.
+        svc, _ = make(idle_poll_seconds=300)
+        asyncio.run(svc._refresh())
+        clock["now"] += 3 * 300 + 1
+        m = samples(metrics.render(svc))
+        assert m["jandy_up"] == 0
+        assert not any(k.startswith(("jandy_water", "jandy_air", "jandy_set", "jandy_equipment")) for k in m)
+        # Still says when the last good reading was, for an alert.
+        assert "jandy_last_refresh_timestamp_seconds" in m
+
+    def test_failed_refresh_does_not_count_as_fresh(self, clock):
+        # Bug: a failing refresh resetting the age, so a dead cloud still looks up.
+        svc, _ = make(idle_poll_seconds=300)
+        asyncio.run(svc._refresh())
+        good = svc.last_ok
+
+        async def boom():
+            raise BackendError("down")
+
+        svc.backend.refresh = boom
+        clock["now"] += 600
+        with pytest.raises(BackendError):
+            asyncio.run(svc._refresh())
+        assert svc.last_ok == good
+
+    def test_panel_offline_reports_down(self):
+        # Bug: an offline panel (the cloud answers, the panel doesn't) scraped as up.
+        backend = MockBackend()
+        backend.state.connected = False
+        m = scrape(make(backend)[0])
+        assert m["jandy_up"] == 0
+
+
+class TestScrapeIsNotAViewer:
+    def test_scrapes_never_trigger_a_cloud_refresh_or_the_fast_poll(self, clock):
+        # Bug: Prometheus scraping every 30 s counting as someone watching, so the
+        # app polls iAqualink every POLL_SECONDS around the clock.
+        svc, refreshes = make()
+        with TestClient(create_app(svc)) as c:
+            refreshes.clear()
+            for _ in range(10):
+                clock["now"] += 30
+                assert c.get("/metrics").status_code == 200
+            assert refreshes == []
+            assert not svc._viewed_recently()
+
+
+class TestIdlePoll:
+    def run_loop(self, **kw):
+        svc, refreshes = make(**kw)
+
+        async def go():
+            await svc.start()
+            refreshes.clear()
+            await asyncio.sleep(0.6)  # nobody watching
+            n = len(refreshes)
+            await svc.close()
+            return n
+
+        return asyncio.run(go())
+
+    def test_refreshes_while_nobody_watches_at_the_idle_interval(self):
+        # Bug: with nobody on the page, no readings at all, so the graph only has
+        # data from when a guest happened to look. Real loop, short intervals.
+        n = self.run_loop(poll_seconds=0.03, idle_seconds=0.05, idle_poll_seconds=0.2)
+        assert 2 <= n <= 4  # ~0.6 / 0.2, not every 0.03
+
+    def test_off_by_default(self):
+        # Bug: every install (the public image included) polling Jandy's cloud around
+        # the clock without the owner asking for it.
+        n = self.run_loop(poll_seconds=0.03, idle_seconds=0.05)
+        assert n == 0
+
+    def test_never_faster_than_poll_seconds(self):
+        # Bug: IDLE_POLL_SECONDS=1 by mistake hammering the cloud harder while nobody
+        # watches than while someone does.
+        svc, _ = make(poll_seconds=15, idle_poll_seconds=1)
+        assert svc.idle_poll_seconds == 15
