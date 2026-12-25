@@ -96,13 +96,14 @@ kubectl -n pool rollout restart deploy/pool
 
 ## Temperature history
 
-To record the temperatures in Prometheus (see the README's
+This needs a release with `/metrics` (after 1.0.0, see [CHANGELOG.md](../CHANGELOG.md)) in
+the overlay's `ref=`. To record the temperatures in Prometheus (see the README's
 [Temperature history](../README.md#temperature-history-prometheus)), turn on polling while
 nobody has the page open and, with the Prometheus Operator, add a ServiceMonitor to the
 overlay:
 
 ```yaml
-# my-pool/kustomization.yaml: add these to the overlay above
+# my-pool/kustomization.yaml: merge these into the overlay's resources: and patches: lists
 resources:
   - servicemonitor.yaml
 patches:
@@ -128,6 +129,9 @@ spec:
       path: /metrics
       interval: 60s
 ```
+
+The ConfigMap reaches the pod as environment variables, so on a running deploy restart it
+after applying: `kubectl -n pool rollout restart deploy/pool`.
 
 Your Prometheus may only pick up ServiceMonitors with a certain label (the
 kube-prometheus-stack chart's default is `release: <its release name>`); add it under

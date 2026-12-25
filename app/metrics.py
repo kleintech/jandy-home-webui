@@ -24,12 +24,15 @@ EQUIPMENT = ("filter_pump", "spa_mode", "spa_heater", "pool_heater")
 
 
 def _fresh(svc: PoolService) -> bool:
-    interval = svc.idle_poll_seconds or svc.poll_seconds
-    return svc.snap.connected and time.monotonic() - svc.last_ok <= STALE_AFTER * interval
+    # While someone watches, the app polls every POLL_SECONDS, so a gap shows sooner.
+    interval = svc.poll_seconds if svc._viewed_recently() else (svc.idle_poll_seconds or svc.poll_seconds)
+    return svc.panel_snap.connected and time.monotonic() - svc.last_ok <= STALE_AFTER * interval
 
 
 def render(svc: PoolService) -> str:
-    s = svc.snap
+    # What the panel reported, not the overlay of what was just commanded: right after
+    # Hot Tub On the page shows spa mode, but no water reaches the spa sensor yet.
+    s = svc.panel_snap
     fresh = _fresh(svc)
     unit = s.unit or "F"
     out: list[str] = []
@@ -45,7 +48,7 @@ def render(svc: PoolService) -> str:
     gauge("jandy_up", "1 if the last refresh from iAqualink is recent and the panel is online.",
           [({}, int(fresh))])
     gauge("jandy_last_refresh_timestamp_seconds", "Unix time of the last refresh with the panel online.",
-          [({}, round(time.time() - (time.monotonic() - svc.last_ok), 3) if svc.last_ok > float("-inf") else None)])
+          [({}, round(svc.last_ok_unix, 3) if svc.last_ok_unix is not None else None)])
     if fresh:
         pool_flow = s.filter_pump and not s.spa_mode
         gauge("jandy_water_temperature", "Water temperature, only while water flows past the sensor.", [

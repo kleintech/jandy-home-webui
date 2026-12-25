@@ -540,7 +540,7 @@ showing their age. The view never includes serials, account details or session I
   opposite of what was just sent (Bubbles off right after on, Hot Tub Off right after On)
   is refused with "… is still changing; try again in a few seconds" rather than silently
   doing nothing.
-- **It only polls while someone is looking.** Open pages ask the server for state every
+- **It only polls while someone is looking** (unless you ask for history). Open pages ask the server for state every
   5 seconds; hidden tabs stop asking. The server polls iAqualink at most every
   `POLL_SECONDS`, and only if a page has asked within the last `IDLE_SECONDS`. When nobody
   is looking it doesn't poll at all (unless you set `IDLE_POLL_SECONDS`, for temperature

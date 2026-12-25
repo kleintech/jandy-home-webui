@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 import tempfile
@@ -105,11 +106,16 @@ class PoolService:
         self.idle_seconds = idle_seconds
         # With nobody watching, still refresh this often (0 = not at all), so /metrics
         # has readings to record. Never faster than poll_seconds.
-        self.idle_poll_seconds = max(idle_poll_seconds, poll_seconds) if idle_poll_seconds > 0 else 0
+        self.idle_poll_seconds = (max(idle_poll_seconds, poll_seconds)
+                                  if idle_poll_seconds > 0 and math.isfinite(idle_poll_seconds) else 0)
         self._last_viewer = float("-inf")
         self._last_refresh = float("-inf")
-        # When a refresh last succeeded with the panel online (monotonic).
+        # When a refresh last succeeded with the panel online (monotonic, and Unix time),
+        # and what the panel itself reported then, without the commanded overlay
+        # (for /metrics: a reading must be the panel's, not what we just asked for).
         self.last_ok = float("-inf")
+        self.last_ok_unix: float | None = None
+        self.panel_snap = Snapshot(connected=False)
         # Commands waiting for (or holding) the lock; page polls never queue behind them.
         self._cmd_pending = 0
         self.settle_seconds = settle_seconds
@@ -193,15 +199,17 @@ class PoolService:
         except StaleData:
             raise  # keep showing the last good snapshot
         except BackendError:
-            self.snap.connected = False
+            self.snap.connected = self.panel_snap.connected = False
             raise
         except Exception as exc:
-            self.snap.connected = False
+            self.snap.connected = self.panel_snap.connected = False
             raise BackendError(f"unexpected reply: {exc!r}") from exc
-        self.snap = self._overlay_commanded(snap)
+        self.panel_snap = snap
+        self.snap = self._overlay_commanded(replace(snap))
         self.updated_at = datetime.now(UTC)
         if snap.connected:
             self.last_ok = time.monotonic()
+            self.last_ok_unix = time.time()
             self._detect()
         return self.snap
 

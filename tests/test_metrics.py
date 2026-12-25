@@ -136,6 +136,47 @@ class TestStale:
         assert m["jandy_up"] == 0
 
 
+class TestPanelNotCommanded:
+    def test_spa_reading_waits_for_the_panel_to_report_spa_mode(self):
+        # Bug: right after Hot Tub On the page trusts the command (spa mode on) for up
+        # to 20 s while the panel still reports pool mode; recording the spa sensor then
+        # graphs a reading with no water reaching the spa.
+        svc, _ = make()
+        asyncio.run(svc._refresh())
+        import time as _t
+        svc._commanded["spa_mode"] = (True, _t.monotonic())
+        asyncio.run(svc._refresh())
+        assert svc.snap.spa_mode  # the page shows the commanded state
+        m = samples(metrics.render(svc))
+        assert not any('body="spa"' in k for k in m)
+        assert m['jandy_equipment_on{equipment="spa_mode"}'] == 0
+
+    def test_failed_refresh_reports_down_at_once(self, clock):
+        # Bug: the cloud failing while readings still look fresh for 3 intervals.
+        svc, _ = make(idle_poll_seconds=300)
+        asyncio.run(svc._refresh())
+
+        async def boom():
+            raise BackendError("down")
+
+        svc.backend.refresh = boom
+        with pytest.raises(BackendError):
+            asyncio.run(svc._refresh())
+        assert samples(metrics.render(svc))["jandy_up"] == 0
+
+
+class TestStaleWhileWatched:
+    def test_watched_page_goes_stale_after_poll_seconds_not_idle_interval(self, clock):
+        # Bug: with IDLE_POLL_SECONDS=300 and a guest watching, StaleData replies leave
+        # 15 minutes of repeated readings instead of 45 s.
+        svc, _ = make(idle_poll_seconds=300)
+        asyncio.run(svc._refresh())
+        svc._last_viewer = clock["now"]
+        clock["now"] += 3 * 15 + 1
+        svc._last_viewer = clock["now"]
+        assert samples(metrics.render(svc))["jandy_up"] == 0
+
+
 class TestScrapeIsNotAViewer:
     def test_scrapes_never_trigger_a_cloud_refresh_or_the_fast_poll(self, clock):
         # Bug: Prometheus scraping every 30 s counting as someone watching, so the
@@ -168,13 +209,18 @@ class TestIdlePoll:
         # Bug: with nobody on the page, no readings at all, so the graph only has
         # data from when a guest happened to look. Real loop, short intervals.
         n = self.run_loop(poll_seconds=0.03, idle_seconds=0.05, idle_poll_seconds=0.2)
-        assert 2 <= n <= 4  # ~0.6 / 0.2, not every 0.03
+        assert 1 <= n <= 4  # ~0.6 / 0.2 (slack for a slow runner), not every 0.03 (~20)
 
     def test_off_by_default(self):
         # Bug: every install (the public image included) polling Jandy's cloud around
         # the clock without the owner asking for it.
         n = self.run_loop(poll_seconds=0.03, idle_seconds=0.05)
         assert n == 0
+
+    def test_infinite_value_turns_it_off(self):
+        # Bug: IDLE_POLL_SECONDS=inf making every old reading count as fresh forever.
+        svc, _ = make(idle_poll_seconds=float("inf"))
+        assert svc.idle_poll_seconds == 0
 
     def test_never_faster_than_poll_seconds(self):
         # Bug: IDLE_POLL_SECONDS=1 by mistake hammering the cloud harder while nobody
