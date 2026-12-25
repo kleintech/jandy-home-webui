@@ -2,7 +2,8 @@
 
 Rendered by hand in the text exposition format (no client library needed for a dozen
 gauges). Reading /metrics never counts as someone watching, so a scraper doesn't keep
-the fast poll running; set IDLE_POLL_SECONDS for readings while nobody has the page open.
+the fast poll running; it does keep the slow idle poll (IDLE_POLL_SECONDS) going, so
+there are readings while nobody has the page open.
 
 Readings are left out rather than repeated when they would be wrong:
 - the last good refresh is older than STALE_AFTER poll intervals (cloud unreachable,

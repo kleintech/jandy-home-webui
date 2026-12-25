@@ -41,12 +41,8 @@
         },
         "definition": "label_values(jandy_up, namespace)",
         "refresh": 2,
-        "includeAll": true,
-        "allValue": ".*",
-        "current": {
-          "text": "All",
-          "value": "$__all"
-        },
+        "includeAll": false,
+        "current": {},
         "hide": 0,
         "multi": false,
         "sort": 1

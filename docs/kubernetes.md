@@ -119,16 +119,36 @@ It adds:
   dashboard sidecar loads (kube-prometheus-stack's default). It asks which Prometheus data
   source and namespace to show.
 
-Check these if nothing shows up:
+**kube-prometheus-stack only picks up ServiceMonitors labelled with its Helm release name**
+(`release: <name>`, unless `prometheus.prometheusSpec.serviceMonitorSelectorNilUsesHelmValues`
+is `false`). The component's ServiceMonitor is labelled `release: kube-prometheus-stack`, the
+chart's own name. If you installed the chart under another name (`helm list -A` shows it),
+patch the label in the same overlay:
 
-- **Prometheus only picks up labelled ServiceMonitors.** kube-prometheus-stack's default
-  selects only `release: <its Helm release name>`. Add the label in your overlay, or set
-  `prometheus.prometheusSpec.serviceMonitorSelectorNilUsesHelmValues: false` in the chart.
-- **The Grafana sidecar watches one namespace only.** If it isn't set to every namespace
-  (`grafana.sidecar.dashboards.searchNamespace: ALL`), import
+```yaml
+patches:
+  - target: {kind: ServiceMonitor, name: pool}
+    patch: |-
+      - op: replace
+        path: /metadata/labels/release
+        value: <your release name>
+```
+
+If the dashboard doesn't appear:
+
+- **kube-prometheus-stack** loads dashboards from every namespace by default
+  (`grafana.sidecar.dashboards.searchNamespace: ALL`). If yours doesn't, set that, or import
   `k8s/prometheus/pool-temperatures.json` in Grafana by hand.
-- **Annotation-based Prometheus.** Without the Operator, leave the component out: the pod
-  already carries `prometheus.io/scrape` annotations.
+- **The standalone Grafana chart** has the dashboard sidecar off. Turn it on with
+  `sidecar.dashboards.enabled: true`, `label: grafana_dashboard`, `labelValue: "1"` and
+  `searchNamespace: ALL`, or import the JSON by hand.
+
+**Without the Prometheus Operator**, leave the component out: the pod already carries the
+`prometheus.io/scrape` annotations that the prometheus-community chart scrapes by default.
+
+**Before the first release with it**, point both entries at a clone instead (`- ../jandy-home-webui/k8s`,
+`- ../jandy-home-webui/k8s/prometheus`) and set your own image build under `images:`; the
+`k8s/` of 1.0.0 runs an image without `/metrics`.
 
 ## Pretend pools
 

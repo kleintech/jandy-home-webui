@@ -224,6 +224,32 @@ class TestIdlePoll:
         n = self.run_loop(poll_seconds=0.03, idle_seconds=0.05, idle_poll_seconds=0)
         assert n == 0
 
+    def test_get_metrics_counts_as_a_scrape(self):
+        # Bug: the route not marking the scrape, so idle polling silently never starts
+        # on Kubernetes (every other test calls note_scrape() directly).
+        svc, _ = make(idle_poll_seconds=300)
+        with TestClient(create_app(svc)) as c:
+            assert not svc._scraped_recently()
+            c.get("/metrics")
+            assert svc._scraped_recently()
+
+    def test_empty_value_means_off(self, monkeypatch):
+        # Bug: "IDLE_POLL_SECONDS=" (meant as off) crashing startup with ValueError.
+        import app.main as main
+        seen = {}
+        real = main.PoolService
+
+        def spy(*a, **kw):
+            seen.update(kw)
+            return real(MockBackend(), poll_seconds=15)
+
+        monkeypatch.setattr(main, "PoolService", spy)
+        monkeypatch.setattr(main, "make_backend", lambda: MockBackend())
+        monkeypatch.setenv("IDLE_POLL_SECONDS", "")
+        with TestClient(create_app()):
+            pass
+        assert seen["idle_poll_seconds"] == 0
+
     def test_stops_once_the_scraper_goes_away(self, clock):
         # Bug: one curl of /metrics starting background polling forever.
         svc, _ = make(idle_poll_seconds=300)

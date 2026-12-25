@@ -557,9 +557,10 @@ The app serves its readings at `GET /metrics` in the Prometheus format, so Prome
 record the pool and hot tub temperatures and Grafana can graph them. There's a ready-made
 dashboard: [`k8s/prometheus/pool-temperatures.json`](k8s/prometheus/pool-temperatures.json).
 
-- **On Kubernetes with the Prometheus Operator** (kube-prometheus-stack and similar), add one
-  line to your overlay: `components: [<this repo>/k8s/prometheus]`. That adds a
-  ServiceMonitor and the dashboard, which Grafana's dashboard sidecar loads. See
+- **On Kubernetes with the Prometheus Operator** (kube-prometheus-stack and similar), add
+  `components: [<this repo>/k8s/prometheus]` to your overlay. That adds a ServiceMonitor
+  and the dashboard, which Grafana's dashboard sidecar loads. If your kube-prometheus-stack
+  release isn't named `kube-prometheus-stack`, also patch one label. See
   [docs/kubernetes.md](docs/kubernetes.md#temperature-history).
 - **On Kubernetes with a Prometheus that scrapes annotated pods** (the prometheus-community
   chart's default), there's nothing to do: `k8s/` already has the `prometheus.io/*`
@@ -577,8 +578,10 @@ dashboard: [`k8s/prometheus/pool-temperatures.json`](k8s/prometheus/pool-tempera
 
 **While something reads `/metrics`, the app keeps polling iAqualink every
 `IDLE_POLL_SECONDS` (5 minutes) even with nobody on the page**, so the history has no gaps.
-After 15 minutes without a scrape it goes back to polling only while someone looks. Set
-`IDLE_POLL_SECONDS=0` to never poll in the background. A scrape never counts as someone
+After 15 minutes without a scrape (or 3 × `IDLE_POLL_SECONDS`, if that's longer) it goes back
+to polling only while someone looks. Anything that reads `/metrics` counts, a scanner on a
+public address included; at worst that's one poll every 5 minutes. Set `IDLE_POLL_SECONDS=0`
+to never poll in the background. A scrape never counts as someone
 looking, so it never starts the faster `POLL_SECONDS` polling.
 
 | Metric | Labels | Value |
@@ -594,8 +597,8 @@ A reading is left out, not repeated, when it would be wrong, so a graph shows a 
 than a flat line:
 
 - **The last good reading is old.** That means more than 3 poll intervals:
-  `POLL_SECONDS` while someone has the page open, `IDLE_POLL_SECONDS` otherwise. Or the
-  last refresh failed. `jandy_up` is then 0.
+  `POLL_SECONDS` while someone has the page open, `IDLE_POLL_SECONDS` otherwise (or
+  `POLL_SECONDS` when that's 0). Or the last refresh failed. `jandy_up` is then 0.
 - **No water is moving past the sensor.** The pool's water temperature is only reported
   while the filter pump runs in pool mode, and the hot tub's only in spa mode. With the pump
   off, the sensor reads the still water in the pipe.

@@ -2,7 +2,9 @@
 #   components: [https://github.com/kleintech/jandy-home-webui//k8s/prometheus?ref=<release>]
 # (or a path to your clone's k8s/prometheus). Needs the Prometheus Operator's CRDs.
 #
-# - servicemonitor.yaml: Prometheus scrapes /metrics every minute. While it does, the app
+# - servicemonitor.yaml: Prometheus scrapes /metrics every minute. Labelled
+#   release: kube-prometheus-stack for that chart's default selector; patch it if your
+#   Helm release has another name. While it does, the app
 #   keeps polling iAqualink every IDLE_POLL_SECONDS (300) even with nobody on the page.
 # - The dashboard ConfigMap, labelled grafana_dashboard="1": the Grafana dashboard
 #   sidecar (kube-prometheus-stack's default setup) loads it. Or import

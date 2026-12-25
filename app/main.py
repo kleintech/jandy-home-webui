@@ -92,7 +92,8 @@ def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate |
             make_backend(), poll_seconds=float(os.environ.get("POLL_SECONDS", "15")),
             config=config_store.ConfigStore.from_env(),
             idle_seconds=float(os.environ.get("IDLE_SECONDS", "60")),
-            idle_poll_seconds=float(os.environ.get("IDLE_POLL_SECONDS", "300")),
+            # Empty ("IDLE_POLL_SECONDS=" to switch it off) means 0.
+            idle_poll_seconds=float(os.environ.get("IDLE_POLL_SECONDS", "300") or "0"),
         )
         app.state.svc = svc
         await svc.start()

@@ -5,6 +5,10 @@ metadata:
   name: pool
   labels:
     app.kubernetes.io/name: pool
+    # kube-prometheus-stack's Prometheus, by default, only picks up ServiceMonitors
+    # labelled with its Helm release name. This is the chart's own name, the usual
+    # release name; patch it if yours differs (docs/kubernetes.md).
+    release: kube-prometheus-stack
 spec:
   selector:
     matchLabels:
