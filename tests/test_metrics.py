@@ -192,11 +192,13 @@ class TestScrapeIsNotAViewer:
 
 
 class TestIdlePoll:
-    def run_loop(self, **kw):
+    def run_loop(self, scraped=True, **kw):
         svc, refreshes = make(**kw)
 
         async def go():
             await svc.start()
+            if scraped:
+                svc.note_scrape()
             refreshes.clear()
             await asyncio.sleep(0.6)  # nobody watching
             n = len(refreshes)
@@ -205,17 +207,48 @@ class TestIdlePoll:
 
         return asyncio.run(go())
 
-    def test_refreshes_while_nobody_watches_at_the_idle_interval(self):
+    def test_refreshes_while_scraped_and_nobody_watches_at_the_idle_interval(self):
         # Bug: with nobody on the page, no readings at all, so the graph only has
         # data from when a guest happened to look. Real loop, short intervals.
         n = self.run_loop(poll_seconds=0.03, idle_seconds=0.05, idle_poll_seconds=0.2)
         assert 1 <= n <= 4  # ~0.6 / 0.2 (slack for a slow runner), not every 0.03 (~20)
 
-    def test_off_by_default(self):
-        # Bug: every install (the public image included) polling Jandy's cloud around
-        # the clock without the owner asking for it.
-        n = self.run_loop(poll_seconds=0.03, idle_seconds=0.05)
+    def test_no_background_polling_without_a_scraper(self):
+        # Bug: every install without Prometheus (a plain Docker run) polling Jandy's
+        # cloud around the clock for history nobody records.
+        n = self.run_loop(scraped=False, poll_seconds=0.03, idle_seconds=0.05, idle_poll_seconds=0.2)
         assert n == 0
+
+    def test_zero_turns_it_off_even_when_scraped(self):
+        # Bug: IDLE_POLL_SECONDS=0 not honoured, so an owner can't stop it.
+        n = self.run_loop(poll_seconds=0.03, idle_seconds=0.05, idle_poll_seconds=0)
+        assert n == 0
+
+    def test_stops_once_the_scraper_goes_away(self, clock):
+        # Bug: one curl of /metrics starting background polling forever.
+        svc, _ = make(idle_poll_seconds=300)
+        svc.note_scrape()
+        assert svc._scraped_recently()
+        clock["now"] += 901
+        assert not svc._scraped_recently()
+
+    def test_default_is_on_for_the_app(self, monkeypatch):
+        # Bug: Kubernetes with Prometheus recording only while someone has the page
+        # open, unless the owner finds and sets an extra variable.
+        import app.main as main
+        seen = {}
+        real = main.PoolService
+
+        def spy(*a, **kw):
+            seen.update(kw)
+            return real(MockBackend(), poll_seconds=15)
+
+        monkeypatch.setattr(main, "PoolService", spy)
+        monkeypatch.setattr(main, "make_backend", lambda: MockBackend())
+        monkeypatch.delenv("IDLE_POLL_SECONDS", raising=False)
+        with TestClient(create_app()):
+            pass
+        assert seen["idle_poll_seconds"] == 300
 
     def test_infinite_value_turns_it_off(self):
         # Bug: IDLE_POLL_SECONDS=inf making every old reading count as fresh forever.

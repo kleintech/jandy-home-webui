@@ -207,7 +207,7 @@ ConfigMap and Secret on Kubernetes. Everything about your pool is in the page's
 | `CONFIG_PATH` | `/data/config.json` | where the Settings saved from the page are kept (see [Where settings are saved](#where-settings-are-saved)) |
 | `POLL_SECONDS` | `15` | how often to poll iAqualink while someone has the page open |
 | `IDLE_SECONDS` | `60` | stop polling this long after the last page request |
-| `IDLE_POLL_SECONDS` | `0` (off) | while nobody has the page open, still poll this often (never faster than `POLL_SECONDS`), so [`/metrics`](#temperature-history-prometheus) has readings to record. `300` is a reasonable value |
+| `IDLE_POLL_SECONDS` | `300` | while [`/metrics`](#temperature-history-prometheus) is being scraped, keep polling this often even with nobody on the page (never faster than `POLL_SECONDS`). `0`: never poll in the background |
 | `PORT` | `8080` | listen port inside the container |
 | `LOG_LEVEL` | `INFO` | log verbosity |
 | `JANDY_BACKEND` | `iaqualink` | `mock` runs an in-memory pretend pool |
@@ -540,11 +540,12 @@ showing their age. The view never includes serials, account details or session I
   opposite of what was just sent (Bubbles off right after on, Hot Tub Off right after On)
   is refused with "… is still changing; try again in a few seconds" rather than silently
   doing nothing.
-- **It only polls while someone is looking** (unless you ask for history). Open pages ask the server for state every
+- **It only polls while someone is looking** (or something records history). Open pages ask the server for state every
   5 seconds; hidden tabs stop asking. The server polls iAqualink at most every
   `POLL_SECONDS`, and only if a page has asked within the last `IDLE_SECONDS`. When nobody
-  is looking it doesn't poll at all (unless you set `IDLE_POLL_SECONDS`, for temperature
-  history), and the first page to open gets a fresh refresh before its answer.
+  is looking it doesn't poll at all, unless Prometheus is recording
+  [temperature history](#temperature-history-prometheus) (then every `IDLE_POLL_SECONDS`).
+  The first page to open gets a fresh refresh before its answer.
 - **A wrong password backs off** (1 minute, doubling up to 30) instead of retrying on
   every poll, so your account doesn't get locked.
 - **Run only one instance.** It serializes commands to your pool, and two copies would
@@ -552,10 +553,33 @@ showing their age. The view never includes serials, account details or session I
 
 ## Temperature history (Prometheus)
 
-`GET /metrics` serves the readings in the Prometheus text format, for a graph of the pool and
-hot tub over time in Grafana or similar. Set `IDLE_POLL_SECONDS` (say `300`) as well: without
-it the app only polls while someone has the page open, and the history has gaps wherever
-nobody was looking. A scrape never counts as someone looking, so it never makes the app poll.
+The app serves its readings at `GET /metrics` in the Prometheus format, so Prometheus can
+record the pool and hot tub temperatures and Grafana can graph them. There's a ready-made
+dashboard: [`k8s/prometheus/pool-temperatures.json`](k8s/prometheus/pool-temperatures.json).
+
+- **On Kubernetes with the Prometheus Operator** (kube-prometheus-stack and similar), add one
+  line to your overlay: `components: [<this repo>/k8s/prometheus]`. That adds a
+  ServiceMonitor and the dashboard, which Grafana's dashboard sidecar loads. See
+  [docs/kubernetes.md](docs/kubernetes.md#temperature-history).
+- **On Kubernetes with a Prometheus that scrapes annotated pods** (the prometheus-community
+  chart's default), there's nothing to do: `k8s/` already has the `prometheus.io/*`
+  annotations. Import the dashboard in Grafana.
+- **With Docker**, point Prometheus at the container's port and import the dashboard:
+
+  ```yaml
+  # prometheus.yml
+  scrape_configs:
+    - job_name: pool
+      scrape_interval: 60s
+      static_configs:
+        - targets: ["<docker host>:8080"]
+  ```
+
+**While something reads `/metrics`, the app keeps polling iAqualink every
+`IDLE_POLL_SECONDS` (5 minutes) even with nobody on the page**, so the history has no gaps.
+After 15 minutes without a scrape it goes back to polling only while someone looks. Set
+`IDLE_POLL_SECONDS=0` to never poll in the background. A scrape never counts as someone
+looking, so it never starts the faster `POLL_SECONDS` polling.
 
 | Metric | Labels | Value |
 |---|---|---|
@@ -564,21 +588,21 @@ nobody was looking. A scrape never counts as someone looking, so it never makes 
 | `jandy_water_temperature` | `body` (`pool`, `spa`), `unit` (`F`, `C`) | water temperature |
 | `jandy_air_temperature` | `unit` | air temperature at the panel |
 | `jandy_set_point` | `set_point` (`spa`, `pool_heat`, `pool_chill`), `unit` | set points; `pool_chill` only on a pool that chills |
-| `jandy_equipment_on` | `equipment` (`filter_pump`, `spa_mode`, `spa_heater`, `pool_heater`) | 1 if on |
+| `jandy_equipment_on` | `equipment` (`filter_pump`, `spa_mode`, `spa_heater`, `pool_heater`) | 1 if on, as the panel reports it |
 
 A reading is left out, not repeated, when it would be wrong, so a graph shows a gap rather
 than a flat line:
 
-- **The last good reading is old** (more than 3 poll intervals: `IDLE_POLL_SECONDS`, or
-  `POLL_SECONDS` when that's off). The cloud is unreachable, or nobody is polling.
-  `jandy_up` is 0.
+- **The last good reading is old.** That means more than 3 poll intervals:
+  `POLL_SECONDS` while someone has the page open, `IDLE_POLL_SECONDS` otherwise. Or the
+  last refresh failed. `jandy_up` is then 0.
 - **No water is moving past the sensor.** The pool's water temperature is only reported
   while the filter pump runs in pool mode, and the hot tub's only in spa mode. With the pump
   off, the sensor reads the still water in the pipe.
 
-On Kubernetes with the Prometheus Operator, a ServiceMonitor on the `pool` Service's `http`
-port with path `/metrics` is all it takes; [docs/kubernetes.md](docs/kubernetes.md#temperature-history) has one. The route has no login,
-like the page, and shows nothing the page doesn't.
+Expect a short blip right after switching between pool and hot tub, while the sensor still
+has the other body's water. `/metrics` has no login, like the page, and nothing in it is
+secret.
 
 ## Add to Home Screen
 

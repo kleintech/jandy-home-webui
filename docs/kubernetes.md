@@ -96,46 +96,39 @@ kubectl -n pool rollout restart deploy/pool
 
 ## Temperature history
 
-This needs a release with `/metrics` (after 1.0.0, see [CHANGELOG.md](../CHANGELOG.md)) in
-the overlay's `ref=`. To record the temperatures in Prometheus (see the README's
-[Temperature history](../README.md#temperature-history-prometheus)), turn on polling while
-nobody has the page open and, with the Prometheus Operator, add a ServiceMonitor to the
-overlay:
+To record the temperatures in Prometheus and graph them in Grafana (see the README's
+[Temperature history](../README.md#temperature-history-prometheus)), add the
+`k8s/prometheus` component to your overlay. It needs the Prometheus Operator's CRDs
+(kube-prometheus-stack and similar) and a release with `/metrics` (after 1.0.0, see
+[CHANGELOG.md](../CHANGELOG.md)):
 
 ```yaml
-# my-pool/kustomization.yaml: merge these into the overlay's resources: and patches: lists
+# my-pool/kustomization.yaml
 resources:
-  - servicemonitor.yaml
-patches:
-  - target: {kind: ConfigMap, name: pool-config}
-    patch: |
-      - op: add
-        path: /data/IDLE_POLL_SECONDS
-        value: "300"
+  - https://github.com/kleintech/jandy-home-webui//k8s?ref=<release>
+components:
+  - https://github.com/kleintech/jandy-home-webui//k8s/prometheus?ref=<release>
 ```
 
-```yaml
-# my-pool/servicemonitor.yaml
-apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
-metadata:
-  name: pool
-spec:
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: pool
-  endpoints:
-    - port: http
-      path: /metrics
-      interval: 60s
-```
+It adds:
 
-The ConfigMap reaches the pod as environment variables, so on a running deploy restart it
-after applying: `kubectl -n pool rollout restart deploy/pool`.
+- **A ServiceMonitor**, so Prometheus scrapes `/metrics` every minute. While it does, the app
+  keeps polling iAqualink every `IDLE_POLL_SECONDS` (default 300) even with nobody on the
+  page. Nothing to configure.
+- **The dashboard, as a ConfigMap labelled `grafana_dashboard: "1"`**, which Grafana's
+  dashboard sidecar loads (kube-prometheus-stack's default). It asks which Prometheus data
+  source and namespace to show.
 
-Your Prometheus may only pick up ServiceMonitors with a certain label (the
-kube-prometheus-stack chart's default is `release: <its release name>`); add it under
-`metadata.labels` if so.
+Check these if nothing shows up:
+
+- **Prometheus only picks up labelled ServiceMonitors.** kube-prometheus-stack's default
+  selects only `release: <its Helm release name>`. Add the label in your overlay, or set
+  `prometheus.prometheusSpec.serviceMonitorSelectorNilUsesHelmValues: false` in the chart.
+- **The Grafana sidecar watches one namespace only.** If it isn't set to every namespace
+  (`grafana.sidecar.dashboards.searchNamespace: ALL`), import
+  `k8s/prometheus/pool-temperatures.json` in Grafana by hand.
+- **Annotation-based Prometheus.** Without the Operator, leave the component out: the pod
+  already carries `prometheus.io/scrape` annotations.
 
 ## Pretend pools
 

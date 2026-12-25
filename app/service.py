@@ -38,6 +38,10 @@ STALE_RETRY_SECONDS = 2.0
 # Only poll the iAqualink cloud while someone has the page open: a viewer polls
 # /api/state every few seconds, so no request for this long means nobody is looking.
 IDLE_SECONDS = 60.0
+# With nobody watching, keep polling (every IDLE_POLL_SECONDS) only while something
+# has read /metrics this recently: a Prometheus recording history. No scraper, no
+# background polling.
+SCRAPE_WINDOW_SECONDS = 900.0
 
 
 class RuleError(Exception):
@@ -104,8 +108,8 @@ class PoolService:
         # What the pool has, from the last good refresh (kept while it's unreachable).
         self.detected = Detected()
         self.idle_seconds = idle_seconds
-        # With nobody watching, still refresh this often (0 = not at all), so /metrics
-        # has readings to record. Never faster than poll_seconds.
+        # With nobody watching but /metrics being scraped, still refresh this often
+        # (0 = never), so the history has readings. Never faster than poll_seconds.
         self.idle_poll_seconds = (max(idle_poll_seconds, poll_seconds)
                                   if idle_poll_seconds > 0 and math.isfinite(idle_poll_seconds) else 0)
         self._last_viewer = float("-inf")
@@ -113,6 +117,7 @@ class PoolService:
         # When a refresh last succeeded with the panel online (monotonic, and Unix time),
         # and what the panel itself reported then, without the commanded overlay
         # (for /metrics: a reading must be the panel's, not what we just asked for).
+        self._last_scrape = float("-inf")
         self.last_ok = float("-inf")
         self.last_ok_unix: float | None = None
         self.panel_snap = Snapshot(connected=False)
@@ -160,6 +165,13 @@ class PoolService:
     def _viewed_recently(self) -> bool:
         return time.monotonic() - self._last_viewer <= self.idle_seconds
 
+    def note_scrape(self) -> None:
+        """/metrics was read: someone records history, so keep the idle poll going."""
+        self._last_scrape = time.monotonic()
+
+    def _scraped_recently(self) -> bool:
+        return time.monotonic() - self._last_scrape <= max(SCRAPE_WINDOW_SECONDS, 3 * self.idle_poll_seconds)
+
     def _due(self, interval: float | None = None) -> bool:
         return time.monotonic() - self._last_refresh >= (self.poll_seconds if interval is None else interval)
 
@@ -180,7 +192,7 @@ class PoolService:
             await asyncio.sleep(self.poll_seconds / 3)
             if self._viewed_recently():
                 await self._refresh_if_due()
-            elif self.idle_poll_seconds:
+            elif self.idle_poll_seconds and self._scraped_recently():
                 await self._refresh_if_due(self.idle_poll_seconds)
 
     async def viewer_state(self) -> dict[str, Any]:

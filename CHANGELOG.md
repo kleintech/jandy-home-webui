@@ -6,9 +6,13 @@ What changed in each release. Versions follow [semantic versioning](https://semv
 ## [Unreleased]
 
 - **Temperature history:** `GET /metrics` serves the water, air and set point temperatures
-  and the main equipment for Prometheus, leaving a reading out when it would be wrong (old, or
-  no water moving past the sensor). New `IDLE_POLL_SECONDS` keeps polling while nobody has the
-  page open, so the history has no gaps; off by default.
+  and the main equipment for Prometheus. A reading is left out when it would be wrong: when
+  it's old, or when no water is moving past the sensor. While something scrapes it, the app
+  keeps polling every `IDLE_POLL_SECONDS` (new, default 300; `0` turns it off), so the
+  history has no gaps.
+- **`k8s/prometheus`**, an optional kustomize component: a ServiceMonitor and a Grafana
+  dashboard (`pool-temperatures.json`). The pod in `k8s/` now carries `prometheus.io/*`
+  scrape annotations.
 
 ## [1.0.0] - 2026-12-20
 

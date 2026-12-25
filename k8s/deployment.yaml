@@ -17,6 +17,12 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: pool
+      # For a Prometheus that finds targets by annotation (the prometheus-community
+      # chart's default). The Prometheus Operator ignores these: use k8s/prometheus/.
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /metrics
     spec:
       securityContext:
         runAsNonRoot: true

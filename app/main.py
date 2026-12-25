@@ -92,7 +92,7 @@ def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate |
             make_backend(), poll_seconds=float(os.environ.get("POLL_SECONDS", "15")),
             config=config_store.ConfigStore.from_env(),
             idle_seconds=float(os.environ.get("IDLE_SECONDS", "60")),
-            idle_poll_seconds=float(os.environ.get("IDLE_POLL_SECONDS", "0")),
+            idle_poll_seconds=float(os.environ.get("IDLE_POLL_SECONDS", "300")),
         )
         app.state.svc = svc
         await svc.start()
@@ -125,7 +125,9 @@ def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate |
 
     @app.get("/metrics")
     async def prometheus_metrics():
-        # Not a viewer: a scraper must not keep the fast poll running.
+        # Not a viewer: a scraper must not keep the fast poll running. It does keep
+        # the slow idle poll (IDLE_POLL_SECONDS) going, so the history has no gaps.
+        svc().note_scrape()
         return Response(metrics.render(svc()), media_type=metrics.CONTENT_TYPE)
 
     @app.get("/api/state")

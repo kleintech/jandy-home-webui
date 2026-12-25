@@ -1,0 +1,15 @@
+# Tells a Prometheus Operator (kube-prometheus-stack and similar) to scrape /metrics.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: pool
+  labels:
+    app.kubernetes.io/name: pool
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pool
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 60s
