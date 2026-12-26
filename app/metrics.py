@@ -73,10 +73,11 @@ def render(svc: PoolService) -> str:
         if hp_dev is not None:
             equipment.append(({"equipment": "heat_pump"}, int(bool(hp_dev.get("on")))))
         gauge("jandy_equipment_on", "1 if the equipment is switched on.", equipment)
-        # Whether an on heat pump heats or chills. Only for one that can chill, by the
-        # same rule as the page; any other heat pump only heats.
-        mode = str((adv.get("heatpump") or {}).get("mode") or "")
-        known = hp_dev is not None and svc.has_chiller() and mode in HEAT_PUMP_MODES
+        # Whether an on heat pump heats or chills, as the panel says: only a heat pump
+        # that can chill has a mode (any other only heats). Not the owner's chiller
+        # setting: a pool chilling though the owner said it can't is still chilling.
+        mode = str((adv.get("heatpump") or {}).get("mode") or "").strip().lower()
+        known = hp_dev is not None and mode in HEAT_PUMP_MODES
         gauge("jandy_heat_pump_mode", "1 for the mode the heat pump is in (heat or chill).",
               [({"mode": m}, int(m == mode)) for m in HEAT_PUMP_MODES] if known else [])
     return "\n".join(out) + "\n"

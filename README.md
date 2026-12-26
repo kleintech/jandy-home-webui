@@ -608,6 +608,8 @@ The dashboard marks when the pool heater, the hot tub heater and the heat pump (
 or chilling) were on, as shaded spans on the temperature graphs, with a line where each
 starts and ends. Each kind can be hidden with its toggle at the top of the dashboard.
 These are switch states: a heater switched on, not necessarily firing at that moment.
+A run of a minute or less shows as a single line, and the marks need Grafana 10 or later
+(older versions draw them on every panel).
 
 Expect a short blip right after switching between pool and hot tub, while the sensor still
 has the other body's water. `/metrics` has no login, like the page, and nothing in it is

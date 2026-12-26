@@ -130,20 +130,31 @@ class TestHeatPump:
         assert not any("heat_pump" in k for k in m)
 
     def test_heat_pump_that_cannot_chill_has_no_mode(self):
-        # Bug: a heat-only heat pump given a mode, which could mark it as chilling.
+        # Bug: a mode series for a heat pump the panel gives no mode (it can't chill),
+        # e.g. an empty mode read as one; with no mode, its runs are marked as heating.
         m = scrape(make(MockBackend(pool="heat_pump"))[0])
         assert m['jandy_equipment_on{equipment="heat_pump"}'] == 1
         assert not any(k.startswith("jandy_heat_pump_mode") for k in m)
 
-    def test_no_mode_when_owner_says_no_chiller(self, tmp_path):
-        # Bug: chill marks for a pool the owner said can't chill (the panel offers chill
-        # mode anyway), unlike the page.
-        c = open_client(MockBackend(), tmp_path / "c.json")
+    def test_chilling_is_chilling_even_when_owner_says_no_chiller(self, tmp_path):
+        # Bug: gating the mode on the owner's chiller setting; a pool chilling anyway
+        # would then have no mode and be marked as heating.
+        backend = MockBackend()
+        backend.hp_mode = "chill"
+        c = open_client(backend, tmp_path / "c.json")
         configure(c, equipment={"chiller": False})
         m = samples(c.get("/metrics").text)
         c.__exit__(None, None, None)
-        assert m['jandy_equipment_on{equipment="heat_pump"}'] == 1
-        assert not any(k.startswith("jandy_heat_pump_mode") for k in m)
+        assert m['jandy_heat_pump_mode{mode="chill"}'] == 1
+
+    def test_mode_read_whatever_its_case(self):
+        # Bug: a panel sending "Chill" losing the mode, so chilling is marked as heating.
+        svc, _ = make()
+        asyncio.run(svc._refresh())
+        svc.panel_snap.advanced = {**svc.panel_snap.advanced,
+                                   "heatpump": {**svc.panel_snap.advanced["heatpump"], "mode": "Chill"}}
+        m = samples(metrics.render(svc))
+        assert m['jandy_heat_pump_mode{mode="chill"}'] == 1
 
     def test_heat_pump_reads_the_panel_not_the_command(self):
         # Bug: just after the owner switches the heat pump off, the page trusts the

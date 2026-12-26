@@ -687,7 +687,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max(jandy_equipment_on{namespace=~\"$namespace\",equipment=\"heat_pump\"}) unless (max(jandy_heat_pump_mode{namespace=~\"$namespace\",mode=\"chill\"}) == 1)",
+          "expr": "(max(jandy_equipment_on{namespace=~\"$namespace\",equipment=\"heat_pump\"}) unless (max(jandy_heat_pump_mode{namespace=~\"$namespace\",mode=\"chill\"}) == 1)) or (max(jandy_equipment_on{namespace=~\"$namespace\",equipment=\"heat_pump\"}) * 0)",
           "legendFormat": "Heat pump heating",
           "refId": "E",
           "range": true,
@@ -698,7 +698,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max(jandy_equipment_on{namespace=~\"$namespace\",equipment=\"heat_pump\"}) and (max(jandy_heat_pump_mode{namespace=~\"$namespace\",mode=\"chill\"}) == 1)",
+          "expr": "(max(jandy_equipment_on{namespace=~\"$namespace\",equipment=\"heat_pump\"}) and (max(jandy_heat_pump_mode{namespace=~\"$namespace\",mode=\"chill\"}) == 1)) or (max(jandy_equipment_on{namespace=~\"$namespace\",equipment=\"heat_pump\"}) * 0)",
           "legendFormat": "Heat pump chilling",
           "refId": "F",
           "range": true,
