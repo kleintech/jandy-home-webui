@@ -13,4 +13,4 @@ resources:
 images:
   # A released version (see CHANGELOG.md); never "latest".
   - name: ghcr.io/kleintech/jandy-home-webui
-    newTag: 1.0.0
+    newTag: 1.1.0

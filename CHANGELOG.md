@@ -5,6 +5,8 @@ What changed in each release. Versions follow [semantic versioning](https://semv
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-25
+
 - **Temperature history:** `GET /metrics` serves the water, air and set point temperatures
   and the main equipment for Prometheus. A reading is left out when it would be wrong: when
   it's old, or when no water is moving past the sensor. While something scrapes it, the app

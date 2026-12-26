@@ -14,7 +14,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   # This repository's k8s/ at a release tag (or a path to your clone's k8s/).
-  - https://github.com/kleintech/jandy-home-webui//k8s?ref=v1.0.0
+  - https://github.com/kleintech/jandy-home-webui//k8s?ref=v1.1.0
 patches:
   - target: {kind: Ingress, name: pool}
     patch: |
@@ -99,15 +99,14 @@ kubectl -n pool rollout restart deploy/pool
 To record the temperatures in Prometheus and graph them in Grafana (see the README's
 [Temperature history](../README.md#temperature-history-prometheus)), add the
 `k8s/prometheus` component to your overlay. It needs the Prometheus Operator's CRDs
-(kube-prometheus-stack and similar) and a release with `/metrics` (after 1.0.0, see
-[CHANGELOG.md](../CHANGELOG.md)):
+(kube-prometheus-stack and similar) and release 1.1.0 or later:
 
 ```yaml
 # my-pool/kustomization.yaml
 resources:
-  - https://github.com/kleintech/jandy-home-webui//k8s?ref=<release>
+  - https://github.com/kleintech/jandy-home-webui//k8s?ref=v1.1.0
 components:
-  - https://github.com/kleintech/jandy-home-webui//k8s/prometheus?ref=<release>
+  - https://github.com/kleintech/jandy-home-webui//k8s/prometheus?ref=v1.1.0
 ```
 
 It adds:
@@ -145,10 +144,6 @@ If the dashboard doesn't appear:
 
 **Without the Prometheus Operator**, leave the component out: the pod already carries the
 `prometheus.io/scrape` annotations that the prometheus-community chart scrapes by default.
-
-**Before the first release with it**, point both entries at a clone instead (`- ../jandy-home-webui/k8s`,
-`- ../jandy-home-webui/k8s/prometheus`) and set your own image build under `images:`; the
-`k8s/` of 1.0.0 runs an image without `/metrics`.
 
 ## Pretend pools
 
