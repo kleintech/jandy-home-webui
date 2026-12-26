@@ -1,5 +1,5 @@
 # Optional: temperature history in Prometheus and Grafana. Add to your overlay with
-#   components: [https://github.com/kleintech/jandy-home-webui//k8s/prometheus?ref=<release>]
+#   components: [https://github.com/kleintech/jandy-home-webui//k8s/prometheus?ref=v1.1.0]
 # (or a path to your clone's k8s/prometheus). Needs the Prometheus Operator's CRDs.
 #
 # - servicemonitor.yaml: Prometheus scrapes /metrics every minute. Labelled

@@ -149,7 +149,7 @@ docker compose pull && docker compose up -d
 new features, but nothing that makes you change your setup. Changes that would are saved for
 a 2.0. Every release is listed in [CHANGELOG.md](CHANGELOG.md) and on the
 [releases page](https://github.com/kleintech/jandy-home-webui/releases). To update only when
-you choose, change the tag in `compose.yaml` to an exact version such as `:1.0.0`.
+you choose, change the tag in `compose.yaml` to an exact version such as `:1.1.0`.
 
 If you set it up before there were releases, by building it yourself: run `git pull` to get
 the new `compose.yaml`, then the two commands above. Your saved settings are kept; they are
