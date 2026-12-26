@@ -712,12 +712,10 @@
               "type": "value",
               "options": {
                 "0": {
-                  "text": "Off",
-                  "color": "transparent"
+                  "text": "Off"
                 },
                 "1": {
-                  "text": "On",
-                  "color": "green"
+                  "text": "On"
                 }
               }
             }
@@ -736,6 +734,10 @@
               {
                 "color": "transparent",
                 "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
               }
             ]
           }
