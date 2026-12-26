@@ -81,7 +81,7 @@ tub temperature (103 °F unless you change it); they aren't just limits on the s
 
 ## Tested on
 
-Version 1.0.0 has run on one real pool: an AquaLink RS panel with iAqualink, a pool and hot
+Version 1.1.0 has run on one real pool: an AquaLink RS panel with iAqualink, a pool and hot
 tub, a heat pump that also chills plus a gas heater, a pool cover, a spillover, a water
 feature and a color light.
 
