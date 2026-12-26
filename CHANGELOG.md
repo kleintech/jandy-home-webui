@@ -5,6 +5,16 @@ What changed in each release. Versions follow [semantic versioning](https://semv
 
 ## [Unreleased]
 
+- **Temperature history:** `GET /metrics` serves the water, air and set point temperatures
+  and the main equipment for Prometheus. A reading is left out when it would be wrong: when
+  it's old, or when no water is moving past the sensor. While something scrapes it, the app
+  keeps polling every `IDLE_POLL_SECONDS` (new, default 300; `0` turns it off), so the
+  history has no gaps. The dashboard marks when the heaters and the heat pump (heating or
+  chilling) were on.
+- **`k8s/prometheus`**, an optional kustomize component: a ServiceMonitor and a Grafana
+  dashboard (`pool-temperatures.json`). The pod in `k8s/` now carries `prometheus.io/*`
+  scrape annotations.
+
 ## [1.0.0] - 2026-12-20
 
 The first release. A phone-sized page for guests to run a Jandy iAqualink pool and hot tub,

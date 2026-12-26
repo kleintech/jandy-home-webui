@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 import tempfile
@@ -37,6 +38,10 @@ STALE_RETRY_SECONDS = 2.0
 # Only poll the iAqualink cloud while someone has the page open: a viewer polls
 # /api/state every few seconds, so no request for this long means nobody is looking.
 IDLE_SECONDS = 60.0
+# With nobody watching, keep polling (every IDLE_POLL_SECONDS) only while something
+# has read /metrics this recently: a Prometheus recording history. No scraper, no
+# background polling.
+SCRAPE_WINDOW_SECONDS = 900.0
 
 
 class RuleError(Exception):
@@ -94,7 +99,7 @@ SCENE_TOGGLE_WARNING = "OneTouch scenes can switch pumps and heaters; guests wil
 class PoolService:
     def __init__(self, backend: Backend, limits: Limits | None = None, poll_seconds: float = 15,
                  settle_seconds: float = SETTLE_SECONDS, stale_retry_seconds: float = STALE_RETRY_SECONDS,
-                 idle_seconds: float = IDLE_SECONDS,
+                 idle_seconds: float = IDLE_SECONDS, idle_poll_seconds: float = 0,
                  config: ConfigStore | None = None) -> None:
         self.backend = backend
         # Live settings (limits, Hot Tub sequences, guest toggles, weather). Without a
@@ -103,8 +108,19 @@ class PoolService:
         # What the pool has, from the last good refresh (kept while it's unreachable).
         self.detected = Detected()
         self.idle_seconds = idle_seconds
+        # With nobody watching but /metrics being scraped, still refresh this often
+        # (0 = never), so the history has readings. Never faster than poll_seconds.
+        self.idle_poll_seconds = (max(idle_poll_seconds, poll_seconds)
+                                  if idle_poll_seconds > 0 and math.isfinite(idle_poll_seconds) else 0)
         self._last_viewer = float("-inf")
         self._last_refresh = float("-inf")
+        # When a refresh last succeeded with the panel online (monotonic, and Unix time),
+        # and what the panel itself reported then, without the commanded overlay
+        # (for /metrics: a reading must be the panel's, not what we just asked for).
+        self._last_scrape = float("-inf")
+        self.last_ok = float("-inf")
+        self.last_ok_unix: float | None = None
+        self.panel_snap = Snapshot(connected=False)
         # Commands waiting for (or holding) the lock; page polls never queue behind them.
         self._cmd_pending = 0
         self.settle_seconds = settle_seconds
@@ -149,15 +165,22 @@ class PoolService:
     def _viewed_recently(self) -> bool:
         return time.monotonic() - self._last_viewer <= self.idle_seconds
 
-    def _due(self) -> bool:
-        return time.monotonic() - self._last_refresh >= self.poll_seconds
+    def note_scrape(self) -> None:
+        """/metrics was read: someone records history, so keep the idle poll going."""
+        self._last_scrape = time.monotonic()
 
-    async def _refresh_if_due(self) -> None:
-        if self._lock.locked() or self._cmd_pending or not self._due():
+    def _scraped_recently(self) -> bool:
+        return time.monotonic() - self._last_scrape <= max(SCRAPE_WINDOW_SECONDS, 3 * self.idle_poll_seconds)
+
+    def _due(self, interval: float | None = None) -> bool:
+        return time.monotonic() - self._last_refresh >= (self.poll_seconds if interval is None else interval)
+
+    async def _refresh_if_due(self, interval: float | None = None) -> None:
+        if self._lock.locked() or self._cmd_pending or not self._due(interval):
             return  # a command or another refresh is running and will update state
         try:
             async with self._lock:
-                if self._due():
+                if self._due(interval):
                     await self._refresh()
         except asyncio.CancelledError:
             raise
@@ -169,6 +192,8 @@ class PoolService:
             await asyncio.sleep(self.poll_seconds / 3)
             if self._viewed_recently():
                 await self._refresh_if_due()
+            elif self.idle_poll_seconds and self._scraped_recently():
+                await self._refresh_if_due(self.idle_poll_seconds)
 
     async def viewer_state(self) -> dict[str, Any]:
         """State for a page poll: marks someone as watching, and if the last
@@ -186,14 +211,17 @@ class PoolService:
         except StaleData:
             raise  # keep showing the last good snapshot
         except BackendError:
-            self.snap.connected = False
+            self.snap.connected = self.panel_snap.connected = False
             raise
         except Exception as exc:
-            self.snap.connected = False
+            self.snap.connected = self.panel_snap.connected = False
             raise BackendError(f"unexpected reply: {exc!r}") from exc
-        self.snap = self._overlay_commanded(snap)
+        self.panel_snap = snap
+        self.snap = self._overlay_commanded(replace(snap))
         self.updated_at = datetime.now(UTC)
         if snap.connected:
+            self.last_ok = time.monotonic()
+            self.last_ok_unix = time.time()
             self._detect()
         return self.snap
 

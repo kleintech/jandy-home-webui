@@ -94,6 +94,62 @@ kubectl -n pool rollout restart deploy/pool
     --from-literal=OWNER_SECRET="$(openssl rand -hex 32)"
   ```
 
+## Temperature history
+
+To record the temperatures in Prometheus and graph them in Grafana (see the README's
+[Temperature history](../README.md#temperature-history-prometheus)), add the
+`k8s/prometheus` component to your overlay. It needs the Prometheus Operator's CRDs
+(kube-prometheus-stack and similar) and a release with `/metrics` (after 1.0.0, see
+[CHANGELOG.md](../CHANGELOG.md)):
+
+```yaml
+# my-pool/kustomization.yaml
+resources:
+  - https://github.com/kleintech/jandy-home-webui//k8s?ref=<release>
+components:
+  - https://github.com/kleintech/jandy-home-webui//k8s/prometheus?ref=<release>
+```
+
+It adds:
+
+- **A ServiceMonitor**, so Prometheus scrapes `/metrics` every minute. While it does, the app
+  keeps polling iAqualink every `IDLE_POLL_SECONDS` (default 300) even with nobody on the
+  page. Nothing to configure.
+- **The dashboard, as a ConfigMap labelled `grafana_dashboard: "1"`**, which Grafana's
+  dashboard sidecar loads (kube-prometheus-stack's default). It asks which Prometheus data
+  source and namespace to show.
+
+**kube-prometheus-stack only picks up ServiceMonitors labelled with its Helm release name**
+(`release: <name>`, unless `prometheus.prometheusSpec.serviceMonitorSelectorNilUsesHelmValues`
+is `false`). The component's ServiceMonitor is labelled `release: kube-prometheus-stack`, the
+chart's own name. If you installed the chart under another name (`helm list -A` shows it),
+patch the label in the same overlay:
+
+```yaml
+patches:
+  - target: {kind: ServiceMonitor, name: pool}
+    patch: |-
+      - op: replace
+        path: /metadata/labels/release
+        value: <your release name>
+```
+
+If the dashboard doesn't appear:
+
+- **kube-prometheus-stack** loads dashboards from every namespace by default
+  (`grafana.sidecar.dashboards.searchNamespace: ALL`). If yours doesn't, set that, or import
+  `k8s/prometheus/pool-temperatures.json` in Grafana by hand.
+- **The standalone Grafana chart** has the dashboard sidecar off. Turn it on with
+  `sidecar.dashboards.enabled: true`, `label: grafana_dashboard`, `labelValue: "1"` and
+  `searchNamespace: ALL`, or import the JSON by hand.
+
+**Without the Prometheus Operator**, leave the component out: the pod already carries the
+`prometheus.io/scrape` annotations that the prometheus-community chart scrapes by default.
+
+**Before the first release with it**, point both entries at a clone instead (`- ../jandy-home-webui/k8s`,
+`- ../jandy-home-webui/k8s/prometheus`) and set your own image build under `images:`; the
+`k8s/` of 1.0.0 runs an image without `/metrics`.
+
 ## Pretend pools
 
 `deploy/mocks/` runs four pretend pools side by side, one for each kind in
