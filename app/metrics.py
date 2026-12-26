@@ -10,18 +10,22 @@ Readings are left out rather than repeated when they would be wrong:
   or no idle polling and nobody watching), so a graph shows a gap, not a flat line;
 - a water temperature is only real with water moving past the sensor: the pool's while
   the filter pump runs in pool mode, the spa's in spa mode.
+
+The equipment gauges are switch states (a heater switched on, not necessarily firing).
+The dashboard marks them on its temperature graphs.
 """
 
 from __future__ import annotations
 
 import time
 
-from .service import PoolService
+from .service import HEATPUMP_KEY, PoolService
 
 CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 # Readings older than this many poll intervals are left out.
 STALE_AFTER = 3
 EQUIPMENT = ("filter_pump", "spa_mode", "spa_heater", "pool_heater")
+HEAT_PUMP_MODES = ("heat", "chill")
 
 
 def _fresh(svc: PoolService) -> bool:
@@ -63,6 +67,16 @@ def render(svc: PoolService) -> str:
             # Same rule as the page: no chill set point unless the pool chills.
             ({"set_point": "pool_chill", "unit": unit}, s.pool_chill_set if svc.has_chiller() else None),
         ])
-        gauge("jandy_equipment_on", "1 if the equipment is on.",
-              [({"equipment": e}, int(bool(getattr(s, e)))) for e in EQUIPMENT])
+        adv = s.advanced or {}
+        hp_dev = (adv.get("devices") or {}).get(HEATPUMP_KEY)
+        equipment = [({"equipment": e}, int(bool(getattr(s, e)))) for e in EQUIPMENT]
+        if hp_dev is not None:
+            equipment.append(({"equipment": "heat_pump"}, int(bool(hp_dev.get("on")))))
+        gauge("jandy_equipment_on", "1 if the equipment is switched on.", equipment)
+        # Whether an on heat pump heats or chills. Only for one that can chill, by the
+        # same rule as the page; any other heat pump only heats.
+        mode = str((adv.get("heatpump") or {}).get("mode") or "")
+        known = hp_dev is not None and svc.has_chiller() and mode in HEAT_PUMP_MODES
+        gauge("jandy_heat_pump_mode", "1 for the mode the heat pump is in (heat or chill).",
+              [({"mode": m}, int(m == mode)) for m in HEAT_PUMP_MODES] if known else [])
     return "\n".join(out) + "\n"

@@ -100,6 +100,64 @@ class TestReadings:
         assert m['jandy_set_point{set_point="pool_heat",unit="F"}'] == 84
 
 
+class TestHeatPump:
+    def test_heat_pump_on_and_its_mode_are_reported(self):
+        # Bug: the heat pump left out, so the dashboard can't mark when it heated or
+        # chilled the pool (the mock's full pool has one, on, in heat mode).
+        m = scrape(make()[0])
+        assert m['jandy_equipment_on{equipment="heat_pump"}'] == 1
+        assert m['jandy_heat_pump_mode{mode="heat"}'] == 1
+        assert m['jandy_heat_pump_mode{mode="chill"}'] == 0
+
+    def test_chill_mode_is_reported_as_chill(self):
+        # Bug: a chilling heat pump marked as heating (mode read wrong or not at all).
+        backend = MockBackend()
+        backend.hp_mode = "chill"
+        m = scrape(make(backend)[0])
+        assert m['jandy_heat_pump_mode{mode="chill"}'] == 1
+        assert m['jandy_heat_pump_mode{mode="heat"}'] == 0
+
+    def test_heat_pump_off_reads_zero(self):
+        # Bug: reporting the heat pump as on whenever the panel has one.
+        backend = MockBackend()
+        backend.extra["heatpump"] = False
+        m = scrape(make(backend)[0])
+        assert m['jandy_equipment_on{equipment="heat_pump"}'] == 0
+
+    def test_pool_without_heat_pump_has_no_heat_pump_series(self):
+        # Bug: an always-off heat pump row and mode for a pool that has none.
+        m = scrape(make(MockBackend(pool="combo"))[0])
+        assert not any("heat_pump" in k for k in m)
+
+    def test_heat_pump_that_cannot_chill_has_no_mode(self):
+        # Bug: a heat-only heat pump given a mode, which could mark it as chilling.
+        m = scrape(make(MockBackend(pool="heat_pump"))[0])
+        assert m['jandy_equipment_on{equipment="heat_pump"}'] == 1
+        assert not any(k.startswith("jandy_heat_pump_mode") for k in m)
+
+    def test_no_mode_when_owner_says_no_chiller(self, tmp_path):
+        # Bug: chill marks for a pool the owner said can't chill (the panel offers chill
+        # mode anyway), unlike the page.
+        c = open_client(MockBackend(), tmp_path / "c.json")
+        configure(c, equipment={"chiller": False})
+        m = samples(c.get("/metrics").text)
+        c.__exit__(None, None, None)
+        assert m['jandy_equipment_on{equipment="heat_pump"}'] == 1
+        assert not any(k.startswith("jandy_heat_pump_mode") for k in m)
+
+    def test_heat_pump_reads_the_panel_not_the_command(self):
+        # Bug: just after the owner switches the heat pump off, the page trusts the
+        # command for up to 20 s; graphing that marks it off before the panel says so.
+        svc, _ = make()
+        asyncio.run(svc._refresh())
+        import time as _t
+        svc._dev_commanded["heatpump"] = (False, _t.monotonic())
+        asyncio.run(svc._refresh())
+        assert svc.snap.advanced["devices"]["heatpump"]["on"] is False
+        m = samples(metrics.render(svc))
+        assert m['jandy_equipment_on{equipment="heat_pump"}'] == 1
+
+
 class TestStale:
     def test_old_snapshot_reports_down_and_no_readings(self, clock):
         # Bug: with the cloud unreachable (or nobody polling), the last snapshot is

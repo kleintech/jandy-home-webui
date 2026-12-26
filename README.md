@@ -591,7 +591,8 @@ looking, so it never starts the faster `POLL_SECONDS` polling.
 | `jandy_water_temperature` | `body` (`pool`, `spa`), `unit` (`F`, `C`) | water temperature |
 | `jandy_air_temperature` | `unit` | air temperature at the panel |
 | `jandy_set_point` | `set_point` (`spa`, `pool_heat`, `pool_chill`), `unit` | set points; `pool_chill` only on a pool that chills |
-| `jandy_equipment_on` | `equipment` (`filter_pump`, `spa_mode`, `spa_heater`, `pool_heater`) | 1 if on, as the panel reports it |
+| `jandy_equipment_on` | `equipment` (`filter_pump`, `spa_mode`, `spa_heater`, `pool_heater`, `heat_pump`) | 1 if switched on, as the panel reports it; `heat_pump` only on a pool with one |
+| `jandy_heat_pump_mode` | `mode` (`heat`, `chill`) | 1 for the mode the heat pump is in; only for a heat pump that chills |
 
 A reading is left out, not repeated, when it would be wrong, so a graph shows a gap rather
 than a flat line:
@@ -602,6 +603,11 @@ than a flat line:
 - **No water is moving past the sensor.** The pool's water temperature is only reported
   while the filter pump runs in pool mode, and the hot tub's only in spa mode. With the pump
   off, the sensor reads the still water in the pipe.
+
+The dashboard marks when the pool heater, the hot tub heater and the heat pump (heating
+or chilling) were on, as shaded spans on the temperature graphs, with a line where each
+starts and ends. Each kind can be hidden with its toggle at the top of the dashboard.
+These are switch states: a heater switched on, not necessarily firing at that moment.
 
 Expect a short blip right after switching between pool and hot tub, while the sensor still
 has the other body's water. `/metrics` has no login, like the page, and nothing in it is

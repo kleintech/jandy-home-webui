@@ -69,7 +69,112 @@
     ]
   },
   "annotations": {
-    "list": []
+    "list": [
+      {
+        "name": "Pool heater",
+        "enable": true,
+        "hide": false,
+        "iconColor": "orange",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "target": {
+          "refId": "Anno",
+          "expr": "max(jandy_equipment_on{namespace=~\"$namespace\",equipment=\"pool_heater\"})",
+          "interval": "60s"
+        },
+        "titleFormat": "Pool heater on",
+        "textFormat": "",
+        "tagKeys": "",
+        "useValueForTime": false,
+        "filter": {
+          "exclude": false,
+          "ids": [
+            5,
+            6
+          ]
+        }
+      },
+      {
+        "name": "Hot tub heater",
+        "enable": true,
+        "hide": false,
+        "iconColor": "red",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "target": {
+          "refId": "Anno",
+          "expr": "max(jandy_equipment_on{namespace=~\"$namespace\",equipment=\"spa_heater\"})",
+          "interval": "60s"
+        },
+        "titleFormat": "Hot tub heater on",
+        "textFormat": "",
+        "tagKeys": "",
+        "useValueForTime": false,
+        "filter": {
+          "exclude": false,
+          "ids": [
+            5,
+            6
+          ]
+        }
+      },
+      {
+        "name": "Heat pump heating",
+        "enable": true,
+        "hide": false,
+        "iconColor": "yellow",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "target": {
+          "refId": "Anno",
+          "expr": "max(jandy_equipment_on{namespace=~\"$namespace\",equipment=\"heat_pump\"}) unless (max(jandy_heat_pump_mode{namespace=~\"$namespace\",mode=\"chill\"}) == 1)",
+          "interval": "60s"
+        },
+        "titleFormat": "Heat pump heating on",
+        "textFormat": "",
+        "tagKeys": "",
+        "useValueForTime": false,
+        "filter": {
+          "exclude": false,
+          "ids": [
+            5,
+            6
+          ]
+        }
+      },
+      {
+        "name": "Heat pump chilling",
+        "enable": true,
+        "hide": false,
+        "iconColor": "blue",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "target": {
+          "refId": "Anno",
+          "expr": "max(jandy_equipment_on{namespace=~\"$namespace\",equipment=\"heat_pump\"}) and (max(jandy_heat_pump_mode{namespace=~\"$namespace\",mode=\"chill\"}) == 1)",
+          "interval": "60s"
+        },
+        "titleFormat": "Heat pump chilling on",
+        "textFormat": "",
+        "tagKeys": "",
+        "useValueForTime": false,
+        "filter": {
+          "exclude": false,
+          "ids": [
+            5,
+            6
+          ]
+        }
+      }
+    ]
   },
   "panels": [
     {
@@ -530,7 +635,7 @@
         "x": 0,
         "y": 22,
         "w": 24,
-        "h": 7
+        "h": 9
       },
       "targets": [
         {
@@ -574,6 +679,28 @@
           "expr": "max(jandy_equipment_on{namespace=~\"$namespace\",equipment=\"pool_heater\"})",
           "legendFormat": "Pool heater",
           "refId": "D",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max(jandy_equipment_on{namespace=~\"$namespace\",equipment=\"heat_pump\"}) unless (max(jandy_heat_pump_mode{namespace=~\"$namespace\",mode=\"chill\"}) == 1)",
+          "legendFormat": "Heat pump heating",
+          "refId": "E",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max(jandy_equipment_on{namespace=~\"$namespace\",equipment=\"heat_pump\"}) and (max(jandy_heat_pump_mode{namespace=~\"$namespace\",mode=\"chill\"}) == 1)",
+          "legendFormat": "Heat pump chilling",
+          "refId": "F",
           "range": true,
           "instant": false
         }
@@ -625,7 +752,8 @@
         "tooltip": {
           "mode": "single"
         }
-      }
+      },
+      "description": "Switch states as the panel reports them: a heater switched on, not necessarily firing. The same times are marked on the temperature graphs; toggle the marks at the top of the dashboard."
     }
   ]
 }
