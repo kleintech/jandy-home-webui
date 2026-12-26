@@ -1,6 +1,6 @@
 [project]
 name = "jandy-home-webui"
-version = "1.0.0"
+version = "1.1.0"
 description = "Simple guest web UI for a Jandy iAqualink pool/spa"
 requires-python = ">=3.14"
 dependencies = [
