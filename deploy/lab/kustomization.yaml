@@ -6,12 +6,16 @@ kind: Kustomization
 resources:
   - ../../k8s
   - short-name.yaml
+# Temperature history: ServiceMonitor and the Grafana dashboard. The lab Prometheus selects
+# every ServiceMonitor, so the release label needs no patch.
+components:
+  - ../../k8s/prometheus
 images:
   # Immutable git-SHA tag, never "latest": the author builds from a merge commit and
   # pushes to the lab registry by hand, then pins it here in a "deploy: pin" PR.
   - name: ghcr.io/kleintech/jandy-home-webui
     newName: registry.lab.kleincogroup.com/jandy-home-webui/pool
-    newTag: 1f9a3cffa7ab59002ec15baf04c8775ffc1f794d
+    newTag: 4326e05e4c187ae4d98bd21f743f94c10d098ffe
 patches:
   # pool.lab.kleincogroup.com on the LAN; pool.kleincogroup.com through the Cloudflare
   # Tunnel behind Access.
