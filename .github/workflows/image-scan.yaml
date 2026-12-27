@@ -1,0 +1,47 @@
+# Looks for known vulnerabilities in the container image: OS packages and Python packages.
+# Fails on HIGH or CRITICAL ones that have a fix. Not a required check: a vulnerability
+# published today can fail a pull request that has nothing to do with it.
+#   built      this commit, built fresh. Fix: update the package or the base image.
+#   published  ghcr.io/...:latest, weekly. If this fails while `built` passes, main is
+#              already fixed and people are waiting for a release (CONTRIBUTING.md).
+name: image-scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  built:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: docker build --pull -t pool:scan .
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: pool:scan
+          # Dependabot updates the action above but not this; bump it by hand.
+          version: v0.77.0
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  published:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ghcr.io/${{ github.repository }}:latest
+          version: v0.77.0
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
