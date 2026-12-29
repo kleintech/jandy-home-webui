@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
-from . import advanced, config_store, owner_auth, weather
+from . import advanced, config_store, metrics, owner_auth, weather
 from .backends.base import Backend, BackendError
 from .service import PoolService, RuleError, SequenceError, UnknownToggle
 
@@ -92,6 +92,8 @@ def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate |
             make_backend(), poll_seconds=float(os.environ.get("POLL_SECONDS", "15")),
             config=config_store.ConfigStore.from_env(),
             idle_seconds=float(os.environ.get("IDLE_SECONDS", "60")),
+            # Empty ("IDLE_POLL_SECONDS=" to switch it off) means 0.
+            idle_poll_seconds=float(os.environ.get("IDLE_POLL_SECONDS", "300") or "0"),
         )
         app.state.svc = svc
         await svc.start()
@@ -121,6 +123,13 @@ def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate |
     @app.get("/healthz")
     async def healthz():
         return {"ok": True}
+
+    @app.get("/metrics")
+    async def prometheus_metrics():
+        # Not a viewer: a scraper must not keep the fast poll running. It does keep
+        # the slow idle poll (IDLE_POLL_SECONDS) going, so the history has no gaps.
+        svc().note_scrape()
+        return Response(metrics.render(svc()), media_type=metrics.CONTENT_TYPE)
 
     @app.get("/api/state")
     async def state(request: Request):

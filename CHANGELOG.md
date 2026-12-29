@@ -5,6 +5,23 @@ What changed in each release. Versions follow [semantic versioning](https://semv
 
 ## [Unreleased]
 
+- **Security updates in the image:** certifi 2026.11.20 (CVE-2026-144304) and
+  opentelemetry-api 1.46.2 (CVE-2026-126360). pip, which the app never used, is no longer
+  installed in the image.
+- **Dependency updates:** FastAPI 0.168.4 (from 0.142.2) and, for tests, pytest 9.2.0.
+
+## [1.1.0] - 2026-12-25
+
+- **Temperature history:** `GET /metrics` serves the water, air and set point temperatures
+  and the main equipment for Prometheus. A reading is left out when it would be wrong: when
+  it's old, or when no water is moving past the sensor. While something scrapes it, the app
+  keeps polling every `IDLE_POLL_SECONDS` (new, default 300; `0` turns it off), so the
+  history has no gaps. The dashboard marks when the heaters and the heat pump (heating or
+  chilling) were on.
+- **`k8s/prometheus`**, an optional kustomize component: a ServiceMonitor and a Grafana
+  dashboard (`pool-temperatures.json`). The pod in `k8s/` now carries `prometheus.io/*`
+  scrape annotations.
+
 ## [1.0.0] - 2026-12-20
 
 The first release. A phone-sized page for guests to run a Jandy iAqualink pool and hot tub,
