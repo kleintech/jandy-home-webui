@@ -8,6 +8,7 @@ What changed in each release. Versions follow [semantic versioning](https://semv
 - **Security updates in the image:** certifi 2026.11.20 (CVE-2026-144304) and
   opentelemetry-api 1.46.2 (CVE-2026-126360). pip, which the app never used, is no longer
   installed in the image.
+- **Dependency updates:** FastAPI 0.168.4 (from 0.142.2) and, for tests, pytest 9.2.0.
 
 ## [1.1.0] - 2026-12-25
 
