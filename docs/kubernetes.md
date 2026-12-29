@@ -14,7 +14,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   # This repository's k8s/ at a release tag (or a path to your clone's k8s/).
-  - https://github.com/kleintech/jandy-home-webui//k8s?ref=v1.1.0
+  - https://github.com/kleintech/jandy-home-webui//k8s?ref=v1.1.1
 patches:
   - target: {kind: Ingress, name: pool}
     patch: |
@@ -104,9 +104,9 @@ To record the temperatures in Prometheus and graph them in Grafana (see the READ
 ```yaml
 # my-pool/kustomization.yaml
 resources:
-  - https://github.com/kleintech/jandy-home-webui//k8s?ref=v1.1.0
+  - https://github.com/kleintech/jandy-home-webui//k8s?ref=v1.1.1
 components:
-  - https://github.com/kleintech/jandy-home-webui//k8s/prometheus?ref=v1.1.0
+  - https://github.com/kleintech/jandy-home-webui//k8s/prometheus?ref=v1.1.1
 ```
 
 It adds:
