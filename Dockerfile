@@ -14,6 +14,9 @@ RUN uv sync --frozen --no-dev --no-install-project
 FROM python:${PYTHON_VERSION}-slim AS runtime
 ENV PATH=/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PORT=8080
 COPY --from=build /venv /venv
+# The app runs from /venv and never needs pip. pip also bundles old copies of other
+# packages, which can carry known vulnerabilities (image-scan.yaml reports them).
+RUN /usr/local/bin/python -m pip uninstall -y --root-user-action=ignore pip
 WORKDIR /srv
 COPY app ./app
 # Saved owner settings (CONFIG_PATH=/data/config.json). Mount a volume here; the

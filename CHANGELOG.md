@@ -5,6 +5,10 @@ What changed in each release. Versions follow [semantic versioning](https://semv
 
 ## [Unreleased]
 
+- **Security updates in the image:** certifi 2026.11.20 (CVE-2026-144304) and
+  opentelemetry-api 1.46.2 (CVE-2026-126360). pip, which the app never used, is no longer
+  installed in the image.
+
 ## [1.1.0] - 2026-12-25
 
 - **Temperature history:** `GET /metrics` serves the water, air and set point temperatures
