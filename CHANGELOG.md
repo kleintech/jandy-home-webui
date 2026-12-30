@@ -5,6 +5,10 @@ What changed in each release. Versions follow [semantic versioning](https://semv
 
 ## [Unreleased]
 
+- **Updates show up at once behind Cloudflare and other caching proxies.** The browser could
+  keep an old script for hours after an update, so new parts of the page, such as 1.2.0's
+  **Temperature history**, didn't appear.
+
 ## [1.2.0] - 2026-12-30
 
 - **Temperature history in the page:** set `PROMETHEUS_URL` (the Prometheus that already
