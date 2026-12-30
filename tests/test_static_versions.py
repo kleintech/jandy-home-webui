@@ -13,7 +13,7 @@ def page():
     with TestClient(main.create_app(PoolService(MockBackend()))) as c:
         r = c.get("/")
         assert r.headers["cache-control"] == "no-cache"
-        refs = re.findall(r'(?:src|href)="(/static/[^"]+\.(?:js|css)[^"]*)"', r.text)
+        refs = re.findall(r'(?:src|href)="(/static/[^"]+\.(?:js|css)(?:\?[^"]*)?)"', r.text)
         for ref in refs:
             assert c.get(ref).status_code == 200, ref
         return refs
