@@ -5,6 +5,10 @@ What changed in each release. Versions follow [semantic versioning](https://semv
 
 ## [Unreleased]
 
+- **Temperature history in the page:** set `PROMETHEUS_URL` (the Prometheus that already
+  scrapes the app) and a **Temperature history** line appears under the water and air
+  temperatures. It opens a graph of the pool, hot tub and air over the last 24 hours or
+  7 days. Owners can hide it in Settings → Main page.
 - **Security updates in the image:** certifi 2026.11.20 (CVE-2026-144304) and
   opentelemetry-api 1.46.2 (CVE-2026-126360). pip, which the app never used, is no longer
   installed in the image.

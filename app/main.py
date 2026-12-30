@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 from . import advanced, config_store, metrics, owner_auth, weather
+from .history import History, HistoryUnavailable
 from .backends.base import Backend, BackendError
 from .service import PoolService, RuleError, SequenceError, UnknownToggle
 
@@ -81,8 +82,10 @@ def warn_removed_env(environ: Mapping[str, str] = os.environ) -> list[str]:
     return found
 
 
-def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate | None = None) -> FastAPI:
+def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate | None = None,
+               history: History | None = None) -> FastAPI:
     gate = owner or owner_auth.OwnerGate.from_env()
+    past = history or History.from_env()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -134,7 +137,17 @@ def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate |
     @app.get("/api/state")
     async def state(request: Request):
         # Only whether the owner section exists and is unlocked; no controls here.
-        return {**await svc().viewer_state(), "advanced": gate.status(request)}
+        return {**await svc().viewer_state(), "advanced": gate.status(request), "history": past.enabled}
+
+    @app.get("/api/history")
+    async def get_history(response: Response, range: Literal["day", "week"] = "day"):
+        response.headers["Cache-Control"] = "no-store"
+        if not past.enabled:
+            raise HTTPException(404, "No temperature history: PROMETHEUS_URL is not set")
+        try:
+            return await past.get(range, "C" if svc().snap.unit == "C" else "F")
+        except HistoryUnavailable as exc:
+            raise HTTPException(503, "The temperature history isn't available right now") from exc
 
     @app.post("/api/mode")
     async def mode(body: Mode):

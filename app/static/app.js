@@ -69,6 +69,7 @@
     setTemp: $('set-temp'),
     optionsCard: $('options-card'),
     temps: $('temps'),
+    history: $('history'),
     setpoints: $('setpoints'),
     toggles: $('toggles'),
     waterCur: $('water-cur'),
@@ -1191,6 +1192,8 @@
 
     // main page sections the owner turned off (Settings → Main page)
     el.temps.hidden = !shows('temps');
+    // Only a server with a Prometheus to read has any (history.js draws it).
+    el.history.hidden = !state.history || !shows('history');
     const hasSpa = !state.has || state.has.spa !== false;
     el.title.textContent = document.title = hasSpa ? `Pool & ${spaName()}` : 'Pool';
     el.setupCard.hidden = state.setup_done !== false;
@@ -1300,7 +1303,7 @@
     // A card with nothing left to show goes away.
     el.setpoints.hidden = !shows('setpoints') || (!opts.length && !canSetTemp);
     el.optionsCard.hidden = el.setpoints.hidden;
-    el.functionCard.hidden = el.temps.hidden && el.lightBlock.hidden;
+    el.functionCard.hidden = el.temps.hidden && el.history.hidden && el.lightBlock.hidden;
     el.modeCard.hidden = el.spaSwitch.hidden;
   }
 
