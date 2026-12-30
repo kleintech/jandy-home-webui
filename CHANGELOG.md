@@ -5,6 +5,8 @@ What changed in each release. Versions follow [semantic versioning](https://semv
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-30
+
 - **Updates show up at once behind Cloudflare and other caching proxies.** The browser could
   keep an old script for hours after an update, so new parts of the page, such as 1.2.0's
   **Temperature history**, didn't appear.
