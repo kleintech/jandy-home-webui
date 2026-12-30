@@ -15,8 +15,19 @@ images:
   # pushes to the lab registry by hand, then pins it here in a "deploy: pin" PR.
   - name: ghcr.io/kleintech/jandy-home-webui
     newName: registry.lab.kleincogroup.com/jandy-home-webui/pool
-    newTag: 4326e05e4c187ae4d98bd21f743f94c10d098ffe
+    newTag: 8a68a0bbf5ae3155546fd892f247f4294d99b477
 patches:
+  # The temperature history graph in the page. Only prod's readings: that Prometheus may
+  # also scrape a dev copy with pretend temperatures. The pod reads these at start, so a
+  # change here needs a restart (a new image pin brings one).
+  - target: {kind: ConfigMap, name: pool-config}
+    patch: |
+      - op: add
+        path: /data/PROMETHEUS_URL
+        value: http://kube-prometheus-stack-prometheus.monitoring.svc:9090
+      - op: add
+        path: /data/PROMETHEUS_SELECTOR
+        value: namespace="pool"
   # pool.lab.kleincogroup.com on the LAN; pool.kleincogroup.com through the Cloudflare
   # Tunnel behind Access.
   - target: {kind: Ingress, name: pool}
