@@ -5,6 +5,8 @@ What changed in each release. Versions follow [semantic versioning](https://semv
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-30
+
 - **Temperature history in the page:** set `PROMETHEUS_URL` (the Prometheus that already
   scrapes the app) and a **Temperature history** line appears under the water and air
   temperatures. It opens a graph of the pool, hot tub and air over the last 24 hours or
