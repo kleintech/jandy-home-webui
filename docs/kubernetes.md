@@ -14,7 +14,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   # This repository's k8s/ at a release tag (or a path to your clone's k8s/).
-  - https://github.com/kleintech/jandy-home-webui//k8s?ref=v1.1.1
+  - https://github.com/kleintech/jandy-home-webui//k8s?ref=v1.2.0
 patches:
   - target: {kind: Ingress, name: pool}
     patch: |
@@ -104,9 +104,9 @@ To record the temperatures in Prometheus and graph them in Grafana (see the READ
 ```yaml
 # my-pool/kustomization.yaml
 resources:
-  - https://github.com/kleintech/jandy-home-webui//k8s?ref=v1.1.1
+  - https://github.com/kleintech/jandy-home-webui//k8s?ref=v1.2.0
 components:
-  - https://github.com/kleintech/jandy-home-webui//k8s/prometheus?ref=v1.1.1
+  - https://github.com/kleintech/jandy-home-webui//k8s/prometheus?ref=v1.2.0
 ```
 
 It adds:
@@ -117,6 +117,26 @@ It adds:
 - **The dashboard, as a ConfigMap labelled `grafana_dashboard: "1"`**, which Grafana's
   dashboard sidecar loads (kube-prometheus-stack's default). It asks which Prometheus data
   source and namespace to show.
+
+For the graph in the page itself (release 1.2.0 or later), also tell the app where Prometheus is, in the same overlay
+(the address below is kube-prometheus-stack's usual one; `kubectl get svc -A | grep 9090`
+shows yours):
+
+```yaml
+patches:
+  - target: {kind: ConfigMap, name: pool-config}
+    patch: |
+      - op: add
+        path: /data/PROMETHEUS_URL
+        value: http://kube-prometheus-stack-prometheus.monitoring:9090
+      # Only this copy's readings, if Prometheus scrapes more than one:
+      - op: add
+        path: /data/PROMETHEUS_SELECTOR
+        value: namespace="pool"
+```
+
+The pod reads these when it starts: after changing them, run
+`kubectl -n <ns> rollout restart deployment pool`.
 
 **kube-prometheus-stack only picks up ServiceMonitors labelled with its Helm release name**
 (`release: <name>`, unless `prometheus.prometheusSpec.serviceMonitorSelectorNilUsesHelmValues`

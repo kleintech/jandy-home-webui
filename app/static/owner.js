@@ -1316,13 +1316,14 @@
   function mainForm(ro) {
     const LABELS = {
       weather: 'Weather card', weather_chart: '6-hour forecast chart',
-      temps: 'Water and air temperature', mode_switch: T('Hot Tub switch'), light: 'Light switch',
+      temps: 'Water and air temperature', history: 'Temperature history graph', mode_switch: T('Hot Tub switch'), light: 'Light switch',
       light_color: 'Light color', setpoints: 'Temp Control and set temperatures', toggles: 'Features (guest toggles)',
     };
     const mp = doc.main_page;
     return [
       h('p', { class: 'note', text: 'What guests see on the main page.' }),
-      h('div', { class: 'chk-group' }, Object.keys(mp).filter((k) => k !== 'mode_switch' || facts(doc.equipment).spa).map((k) => h('label', { class: 'check' },
+      h('div', { class: 'chk-group' }, Object.keys(mp).filter((k) => (k !== 'mode_switch' || facts(doc.equipment).spa)
+        && (k !== 'history' || (App.state() || {}).history)).map((k) => h('label', { class: 'check' },
         h('input', { type: 'checkbox', 'data-fid': 'mp:' + k, checked: mp[k] !== false, disabled: ro,
           onchange: (e) => { mp[k] = e.currentTarget.checked; changed(); } }),
         h('span', { text: LABELS[k] || pretty(k) })))),
