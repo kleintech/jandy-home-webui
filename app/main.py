@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -10,7 +11,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
@@ -82,10 +83,21 @@ def warn_removed_env(environ: Mapping[str, str] = os.environ) -> list[str]:
     return found
 
 
+def versioned_index() -> str:
+    """index.html with each script's and stylesheet's content hash in its address. A proxy
+    in front may replace our Cache-Control (Cloudflare turns it into 4 hours by default),
+    and a browser would then run an old app.js with a new page after an update."""
+    def add(m: re.Match[str]) -> str:
+        digest = hashlib.sha256((STATIC / m[1]).read_bytes()).hexdigest()[:12]
+        return f'"/static/{m[1]}?v={digest}"'
+    return re.sub(r'"/static/([^"?]+\.(?:js|css))"', add, (STATIC / "index.html").read_text("utf-8"))
+
+
 def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate | None = None,
                history: History | None = None) -> FastAPI:
     gate = owner or owner_auth.OwnerGate.from_env()
     past = history or History.from_env()
+    page = versioned_index()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -266,7 +278,7 @@ def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate |
 
     @app.get("/")
     async def index():
-        return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+        return HTMLResponse(page, headers={"Cache-Control": "no-cache"})
 
     app.include_router(weather.router)
     # Owner-only Advanced controls (unlock/lock first: they don't need a session).
