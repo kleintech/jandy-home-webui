@@ -14,6 +14,8 @@
   <link rel="stylesheet" href="/static/weather.css">
   <script src="/static/app.js" defer></script>
   <script src="/static/weather.js" defer></script>
+  <link rel="stylesheet" href="/static/history.css">
+  <script src="/static/history.js" defer></script>
   <link rel="manifest" href="/static/manifest.json" crossorigin="use-credentials">
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="/static/install.css">
@@ -74,6 +76,22 @@
           <div class="temp-num" id="air-cur">--</div>
         </div>
       </div>
+
+      <!-- Recorded temperatures, from Prometheus (history.js). Only when the server has one. -->
+      <details id="history" class="hist" hidden>
+        <summary class="hist-sum">
+          <span>Temperature history</span>
+          <svg class="hist-chev" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </summary>
+        <div class="segmented hist-ranges" role="group" aria-label="Time range">
+          <button class="seg" type="button" data-range="day" aria-pressed="true">24 hours</button>
+          <button class="seg" type="button" data-range="week" aria-pressed="false">7 days</button>
+        </div>
+        <ul id="hist-legend" class="hist-legend" aria-hidden="true"></ul>
+        <div id="hist-chart" class="hist-chart"></div>
+        <div id="hist-table" class="hist-sr"></div>
+        <p id="hist-msg" class="note hist-note" role="status"></p>
+      </details>
 
       <!-- Two side-by-side buttons that split the row with no gap between them:
            "Light" + switch toggles the light; "Color" + circle opens the sheet. -->

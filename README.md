@@ -208,6 +208,8 @@ ConfigMap and Secret on Kubernetes. Everything about your pool is in the page's
 | `POLL_SECONDS` | `15` | how often to poll iAqualink while someone has the page open |
 | `IDLE_SECONDS` | `60` | stop polling this long after the last page request |
 | `IDLE_POLL_SECONDS` | `300` | while [`/metrics`](#temperature-history-prometheus) is being scraped, keep polling this often even with nobody on the page (never faster than `POLL_SECONDS`). `0`: never poll in the background |
+| `PROMETHEUS_URL` | — | the Prometheus that scrapes this app, such as `http://prometheus:9090`. Turns on the page's [Temperature history](#temperature-history-prometheus) graph |
+| `PROMETHEUS_SELECTOR` | — | extra label matchers for those queries, such as `namespace="pool"`. Needed only when that Prometheus also scrapes another copy of this app |
 | `PORT` | `8080` | listen port inside the container |
 | `LOG_LEVEL` | `INFO` | log verbosity |
 | `JANDY_BACKEND` | `iaqualink` | `mock` runs an in-memory pretend pool |
@@ -419,7 +421,7 @@ a few seconds.
 | Part | What it sets |
 |---|---|
 | **Your pool** | What the panel reports, whether there is a heater, whether the heat pump is also a chiller, whether to show the hot tub and whether it's called Hot Tub or Spa, which light guests control (if there are several), and **Go through setup again** |
-| **Main page** | Which parts guests see: weather card, 6-hour forecast chart, water/air temperature, Hot Tub switch, light switch, light color, Temp Control and set temperatures, guest toggles. These only hide things on the page; the server doesn't enforce them |
+| **Main page** | Which parts guests see: weather card, 6-hour forecast chart, water/air temperature, temperature history graph (if there is one), Hot Tub switch, light switch, light color, Temp Control and set temperatures, guest toggles. These only hide things on the page; the server doesn't enforce them |
 | **Temperature limits** | Spa lowest/highest, pool heat lowest/highest ("highest in Maintain" and "highest in High Heat" with both heat sources), pool chill highest, and how far chill stays above heat. Checked as you type with the server's rules (whole numbers, 34-104, lowest ≤ highest, heat lowest + spread ≤ chill highest, High Heat highest ≥ pool heat highest). Only the ones your pool uses are shown. Also **Allow high heat in pool mode (Pool Heater in iAqualink)**, or **Let guests heat the pool** with a single heater: whether guests can use the gas heater for the pool (see [Temp Control](#temp-control)) |
 | **Hot Tub On / Off** | (With a hot tub.) The steps the Hot Tub switch runs when turned on and off, in order (up to 12): switch a pump, heater, heat pump, aux or variable-speed pump on/off; turn a OneTouch scene on/off; turn a light on, optionally with an effect; or cap the spa set point (it only ever lowers it, and never above the spa limit's highest). Add, remove and reorder steps |
 | **Guest toggles** | Up to 20 switches for guests: a label, a device (aux circuits, lights and OneTouch scenes), whether it's for the pool, the hot tub or both, [Lock when covered](#pool-cover-lock), and which other toggles it can't be on with (always both ways). Pumps and heaters can never be guest toggles (refused on Save, and at the switch). A OneTouch scene can, but Save warns you: a scene can switch pumps and heaters, and guests will be able to run it |
@@ -584,6 +586,22 @@ public address included; at worst that's one poll every 5 minutes. Set `IDLE_POL
 to never poll in the background. A scrape never counts as someone
 looking, so it never starts the faster `POLL_SECONDS` polling.
 
+### The graph in the page
+
+Set `PROMETHEUS_URL` to the Prometheus that scrapes the app, such as `http://prometheus:9090`,
+and the page gets a **Temperature history** line under Water Temp and Air Temp. Tap it for a
+graph of the pool, hot tub and air temperatures over the last 24 hours or 7 days, with no
+Grafana needed. Without `PROMETHEUS_URL` the line isn't there. The app asks Prometheus itself,
+so phones never need to reach it.
+
+- If that Prometheus scrapes more than one copy of this app (a test one, say), pick yours with
+  `PROMETHEUS_SELECTOR`, such as `namespace="pool"`. Otherwise the copies are mixed together.
+- Anyone who can open the page can see the graph. To hide it, use Settings → Main page.
+- Each point is an average: 10 minutes for 24 hours, 1 hour for 7 days.
+- "The history isn't available right now" means Prometheus didn't answer; the app's log says why.
+
+### Metrics
+
 | Metric | Labels | Value |
 |---|---|---|
 | `jandy_up` | | 1 if the last good reading is recent and the panel is online |
@@ -691,6 +709,7 @@ Where things are:
 - `app/backends/mock.py`: the pretend pools.
 - `app/equipment.py`: the read-only Equipment status rows.
 - `app/weather.py`: the forecast.
+- `app/history.py`: the temperature history, read from Prometheus.
 - `app/discover.py`: the read-only device lister.
 - `app/config_store.py`: the saved Settings (validation, defaults, `CONFIG_PATH`).
 - `app/advanced.py`, `app/owner_auth.py`: the owner controls and the PIN gate.
@@ -723,6 +742,7 @@ its new state. A request the house rules don't allow gets a 409 with the reason 
 | `POST /api/light`, `POST /api/light/color` | `{"on": true}`, `{"color": "White"}` | the light |
 | `POST /api/toggle` | `{"id": "spillover", "on": true}` | a guest toggle |
 | `GET /api/weather` | | the forecast |
+| `GET /api/history?range=day` | | recorded temperatures, `day` or `week` (404 without `PROMETHEUS_URL`, 503 when Prometheus doesn't answer) |
 | `GET /metrics` | | readings for Prometheus (see [Temperature history](#temperature-history-prometheus)) |
 | `GET /api/config` | | the Settings (without the weather location unless unlocked) |
 | `PUT /api/config`, `POST /api/config/reset` | the whole document; `{}` | save or reset Settings. Owner only |

@@ -136,6 +136,8 @@ class PoolService:
         self.poll_seconds = poll_seconds
         self.snap = Snapshot()
         self.updated_at: datetime | None = None
+        # The pool's unit as last read. snap.unit is a default while the panel is offline.
+        self.known_unit: str | None = None
         self.busy: str | None = None
         self._lock = asyncio.Lock()
         self._poller: asyncio.Task | None = None
@@ -222,6 +224,7 @@ class PoolService:
         if snap.connected:
             self.last_ok = time.monotonic()
             self.last_ok_unix = time.time()
+            self.known_unit = snap.unit
             self._detect()
         return self.snap
 

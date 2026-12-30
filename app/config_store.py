@@ -100,6 +100,7 @@ class MainPage(_M):
     weather: StrictBool = True
     weather_chart: StrictBool = True
     temps: StrictBool = True
+    history: StrictBool = True
     mode_switch: StrictBool = True
     light: StrictBool = True
     light_color: StrictBool = True
