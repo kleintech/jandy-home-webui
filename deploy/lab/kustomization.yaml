@@ -15,7 +15,7 @@ images:
   # pushes to the lab registry by hand, then pins it here in a "deploy: pin" PR.
   - name: ghcr.io/kleintech/jandy-home-webui
     newName: registry.lab.kleincogroup.com/jandy-home-webui/pool
-    newTag: 8a68a0bbf5ae3155546fd892f247f4294d99b477
+    newTag: fd32252eb5aa443f32a5172a44f65dead4b1ed88
 patches:
   # The temperature history graph in the page. Only prod's readings: that Prometheus may
   # also scrape a dev copy with pretend temperatures. The pod reads these at start, so a
