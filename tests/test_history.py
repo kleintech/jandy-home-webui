@@ -1,6 +1,7 @@
 """The page's temperature history: what is asked of Prometheus, and what guests get back."""
 
 import asyncio
+import gzip
 import json
 
 import httpx
@@ -8,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import history as history_mod
+from app.backends.base import Snapshot
 from app.backends.mock import MockBackend
 from app.history import History, HistoryUnavailable, queries
 from app.main import create_app
@@ -86,7 +88,7 @@ def test_the_owners_selector_and_the_pools_unit_are_used():
     h._fetch = prom
     svc = PoolService(MockBackend())
     with TestClient(create_app(svc, history=h)) as c:
-        svc.snap.unit = "C"
+        svc.known_unit = "C"
         assert c.get("/api/history").json()["unit"] == "C"
     assert len(prom.asked) == 2
     for p in prom.asked:
@@ -99,9 +101,32 @@ def test_no_guess_at_the_unit_before_the_first_reading():
     prom = Prom()
     svc = PoolService(MockBackend())
     with TestClient(create_app(svc, history=make(prom))) as c:
-        svc.updated_at = None
+        svc.known_unit = None
         assert c.get("/api/history").status_code == 503
     assert prom.asked == []
+
+
+def test_the_unit_is_only_learned_from_a_connected_panel():
+    # Bug: an offline panel's empty snapshot (which says °F by default) taken as the pool's
+    # unit, at the start or after good °C readings.
+    backend = MockBackend()
+    svc = PoolService(backend)
+    now = Snapshot(connected=False)
+
+    async def refresh():
+        return now
+    backend.refresh = refresh
+
+    async def go():
+        nonlocal now
+        await svc._refresh()
+        assert svc.known_unit is None
+        now = Snapshot(connected=True, unit="C")
+        await svc._refresh()
+        now = Snapshot(connected=False)
+        await svc._refresh()
+        assert svc.known_unit == "C"
+    asyncio.run(go())
 
 
 def test_many_phones_share_one_query():
@@ -189,14 +214,29 @@ def test_a_huge_answer_is_cut_off(monkeypatch):
     assert sent < 5 * history_mod.MAX_BYTES
 
 
+def test_a_compressed_answer_is_read_within_the_limit(monkeypatch):
+    # Bug: every query failing behind a proxy that always gzips; or a small gzip that
+    # unpacks to gigabytes getting around the size limit.
+    def packed(text):
+        async def body():
+            yield gzip.compress(text.encode())
+        return httpx.Response(200, headers={"Content-Encoding": "gzip"}, content=body())
+
+    good = json.dumps(matrix(({}, [[NOW, "41"]])))
+    with served(monkeypatch, lambda req: packed(good)) as c:
+        assert c.get("/api/history").json()["series"]["air"] == [[NOW, 41.0]]
+    with served(monkeypatch, lambda req: packed(good + " " * 2 * history_mod.MAX_BYTES)) as c:
+        assert c.get("/api/history").status_code == 503
+
+
 def test_the_log_says_what_prometheus_objects_to_and_nothing_else(monkeypatch, caplog):
     # Bug: a mistyped selector with no hint in the log; or a proxy's error page that repeats
     # the request's Authorization header being logged.
-    with served(monkeypatch, lambda req: reply(400, '{"error": "parse error: bad matcher"}')) as c:
+    with served(monkeypatch, lambda req: reply(400, '{"status": "error", "errorType": "bad_data", "error": "parse error: bad matcher"}')) as c:
         assert c.get("/api/history").status_code == 503
     assert "parse error: bad matcher" in caplog.text
     caplog.clear()
-    with served(monkeypatch, lambda req: reply(502, str(req.headers.raw))) as c:
+    with served(monkeypatch, lambda req: reply(502, json.dumps({"error": str(req.headers.raw)}))) as c:
         assert c.get("/api/history").status_code == 503
     assert "HTTP 502" in caplog.text
     assert "authorization" not in caplog.text.lower()

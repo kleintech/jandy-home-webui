@@ -14,7 +14,7 @@
 
   var SVGNS = "http://www.w3.org/2000/svg";
   var REFRESH_MS = 5 * 60 * 1000;
-  var RETRY_MS = 30 * 1000;   // after a failure
+  var RETRY_MS = 25 * 1000;   // after a failure (checked every 30 s)
   var KINDS = ["pool", "spa", "air"];
   function note() {
     return "Water temperatures are recorded only while water is moving past the sensor. " +
@@ -69,7 +69,7 @@
     var mine = ++seq;
     nextFetch = Date.now() + REFRESH_MS;
     host.classList.add("loading");
-    if (!data) msg.textContent = "Loading…";
+    if (!data && !msg.textContent) msg.textContent = "Loading…";   // not over an error, on every retry
     fetch("/api/history?range=" + range, { cache: "no-store" })
       .then(function (r) {
         if (!r.ok) throw new Error("HTTP " + r.status);
@@ -94,6 +94,7 @@
 
   function clear() {
     cursorT = null;
+    host.onpointermove = host.onpointerdown = host.onpointerleave = host.onblur = host.onkeydown = null;
     host.textContent = legend.textContent = tableBox.textContent = "";
     host.removeAttribute("tabindex");
     host.removeAttribute("role");
@@ -278,6 +279,7 @@
       buttons.forEach(function (o) { o.setAttribute("aria-pressed", String(o === b)); });
       data = null;
       clear();
+      msg.textContent = "";
       load();
     });
   });

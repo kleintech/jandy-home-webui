@@ -16,6 +16,7 @@ import logging
 import math
 import os
 import time
+import zlib
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
@@ -56,11 +57,27 @@ def _points(result: dict[str, Any]) -> list[list[float]]:
     return out
 
 
+def _plain(body: bytes, encoding: str) -> bytes:
+    """Undo gzip from a proxy that compresses anyway, under the same size limit."""
+    if encoding.strip().lower() in ("", "identity"):
+        return body
+    if encoding.strip().lower() != "gzip":
+        raise ValueError("the answer is compressed in a way this can't read")
+    try:
+        out = zlib.decompressobj(31).decompress(body, MAX_BYTES + 1)
+    except zlib.error:
+        raise ValueError("the answer is damaged") from None
+    if len(out) > MAX_BYTES:
+        raise ValueError("the answer is too big")
+    return out
+
+
 def _reason(body: bytes) -> str:
     """What Prometheus says is wrong with a query (a mistyped selector). Only its own error
     field: another server's page could repeat the request, password included."""
     try:
-        return f": {str(json.loads(body)['error'])[:200]!r}"
+        said = json.loads(body)
+        return f": {str(said['error'])[:200]!r}" if said["status"] == "error" and said["errorType"] else ""
     except (ValueError, KeyError, TypeError):
         return ""
 
@@ -109,7 +126,7 @@ class History:
                         raise ValueError("the answer is too big")
         if r.status_code != 200:
             raise ValueError(f"HTTP {r.status_code}{_reason(body)}")
-        return json.loads(body)
+        return json.loads(_plain(body, r.headers.get("content-encoding", "")))
 
     async def get(self, name: str, unit: str) -> dict[str, Any]:
         """The history for one of RANGES. Raises HistoryUnavailable."""

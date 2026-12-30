@@ -144,11 +144,12 @@ def create_app(service: PoolService | None = None, owner: owner_auth.OwnerGate |
         response.headers["Cache-Control"] = "no-store"
         if not past.enabled:
             raise HTTPException(404, "No temperature history: PROMETHEUS_URL is not set")
-        if svc().updated_at is None:
+        unit = svc().known_unit
+        if unit is None:
             # Nothing read from the pool yet, so whether it's a °F or °C pool isn't known.
             raise HTTPException(503, "The temperature history isn't available right now")
         try:
-            return await past.get(range, "C" if svc().snap.unit == "C" else "F")
+            return await past.get(range, "C" if unit == "C" else "F")
         except HistoryUnavailable as exc:
             raise HTTPException(503, "The temperature history isn't available right now") from exc
 

@@ -59,7 +59,8 @@
 }
 .hist-chart:focus-visible { box-shadow: 0 0 0 2px var(--accent); border-radius: 8px; }
 .hist-chart.loading { opacity: .5; }
-.hist-chart svg { display: block; width: 100%; overflow: visible; }
+/* No pointer events: a redraw replaces the svg, and a finger on it would lose the graph. */
+.hist-chart svg { display: block; width: 100%; overflow: visible; pointer-events: none; }
 .hist-chart .grid { stroke: var(--wx-grid); stroke-width: 1; shape-rendering: crispEdges; }
 .hist-chart .base { stroke: var(--border); stroke-width: 1; shape-rendering: crispEdges; }
 .hist-chart .axis { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
