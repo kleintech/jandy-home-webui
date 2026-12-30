@@ -11,6 +11,7 @@ many phones ask. What went wrong is only logged, never sent to the page.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import os
@@ -28,6 +29,7 @@ RANGES = {"day": (24 * 3600, 600), "week": (7 * 24 * 3600, 3600)}
 CACHE_SECONDS = 60
 RETRY_SECONDS = 15        # after a failure, wait this long before asking again
 TIMEOUT_SECONDS = 8.0
+MAX_BYTES = 1_000_000    # a week is about 20 kB; more than this isn't our answer
 
 Fetch = Callable[[dict[str, Any]], Awaitable[Any]]
 
@@ -54,6 +56,15 @@ def _points(result: dict[str, Any]) -> list[list[float]]:
     return out
 
 
+def _reason(body: bytes) -> str:
+    """What Prometheus says is wrong with a query (a mistyped selector). Only its own error
+    field: another server's page could repeat the request, password included."""
+    try:
+        return f": {str(json.loads(body)['error'])[:200]!r}"
+    except (ValueError, KeyError, TypeError):
+        return ""
+
+
 def _matrix(raw: Any) -> list[dict[str, Any]]:
     if raw["status"] != "success" or raw["data"]["resultType"] != "matrix":
         raise ValueError("not a range query result")
@@ -72,7 +83,7 @@ class History:
         self._selector = selector
         self._fetch = fetch or self._query_range
         self._clock = clock
-        self._lock = asyncio.Lock()
+        self._locks: dict[tuple[str, str], asyncio.Lock] = {}
         # (range, unit) -> (use until, answer; None = it failed)
         self._cache: dict[tuple[str, str], tuple[float, dict[str, Any] | None]] = {}
 
@@ -87,26 +98,37 @@ class History:
     async def _query_range(self, params: dict[str, Any]) -> Any:
         # httpx's timeout is per read; bound the whole request too, since others wait on it.
         async with asyncio.timeout(TIMEOUT_SECONDS + 2), httpx.AsyncClient(timeout=TIMEOUT_SECONDS) as client:
-            r = await client.get(f"{self._url}/api/v1/query_range", params=params)
+            # Read raw and uncompressed, and stop early: parsing a huge answer would hold up
+            # the whole app, pool controls included.
+            body = bytearray()
+            async with client.stream("GET", f"{self._url}/api/v1/query_range", params=params,
+                                     headers={"Accept-Encoding": "identity"}) as r:
+                async for chunk in r.aiter_raw(65536):
+                    body += chunk
+                    if len(body) > MAX_BYTES:
+                        raise ValueError("the answer is too big")
         if r.status_code != 200:
-            # Prometheus says what is wrong with a query (a mistyped selector).
-            raise ValueError(f"HTTP {r.status_code}: {r.text[:200]!r}")
-        return r.json()
+            raise ValueError(f"HTTP {r.status_code}{_reason(body)}")
+        return json.loads(body)
 
     async def get(self, name: str, unit: str) -> dict[str, Any]:
         """The history for one of RANGES. Raises HistoryUnavailable."""
         key = (name, unit)
-        async with self._lock:      # phones asking together share one query
+        # Phones asking together share one query; a slow range doesn't hold up the other.
+        async with self._locks.setdefault(key, asyncio.Lock()):
             now = self._clock()
             hit = self._cache.get(key)
             if hit is None or now >= hit[0]:
                 try:
-                    hit = (now + CACHE_SECONDS, await self._load(name, unit, int(now)))
+                    answer = await self._load(name, unit, int(now))
+                    hit = (self._clock() + CACHE_SECONDS, answer)
                 except Exception as exc:  # noqa: BLE001 - whatever it was, the page only needs "no"
                     # httpx puts the URL (and any password in it) in some messages.
                     why = str(exc) if isinstance(exc, ValueError) else ""
                     log.warning("temperature history failed: %s %s", type(exc).__name__, why)
-                    hit = (now + RETRY_SECONDS, None)
+                    # From now, not from before the wait: whoever queued up behind a
+                    # Prometheus that hangs must not each wait for it again.
+                    hit = (self._clock() + RETRY_SECONDS, None)
                 self._cache[key] = hit
         if hit[1] is None:
             raise HistoryUnavailable

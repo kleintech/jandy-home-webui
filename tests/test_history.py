@@ -1,6 +1,7 @@
 """The page's temperature history: what is asked of Prometheus, and what guests get back."""
 
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -13,6 +14,7 @@ from app.main import create_app
 from app.service import PoolService
 
 NOW = 1_798_600_000
+CLIENT = httpx.AsyncClient      # the real one, before served() replaces it
 
 
 def matrix(*series):
@@ -75,6 +77,33 @@ def test_selector_and_unit_are_in_every_query():
     assert '{job="pool",unit="F"}' in queries(' job="pool", ', "F", 600)["air"]
 
 
+def test_the_owners_selector_and_the_pools_unit_are_used():
+    # Bug: PROMETHEUS_SELECTOR read but never applied (a test copy's temperatures in the
+    # graph), or a Celsius pool asked for in °F, which finds nothing.
+    prom = Prom()
+    env = {"PROMETHEUS_URL": "http://prom:9090", "PROMETHEUS_SELECTOR": 'namespace="pool"'}
+    h = History.from_env(env)
+    h._fetch = prom
+    svc = PoolService(MockBackend())
+    with TestClient(create_app(svc, history=h)) as c:
+        svc.snap.unit = "C"
+        assert c.get("/api/history").json()["unit"] == "C"
+    assert len(prom.asked) == 2
+    for p in prom.asked:
+        assert '{namespace="pool",unit="C"}' in p["query"]
+
+
+def test_no_guess_at_the_unit_before_the_first_reading():
+    # Bug: a Celsius pool, restarted while iAqualink is down, said to have no recordings
+    # because the default °F was asked for.
+    prom = Prom()
+    svc = PoolService(MockBackend())
+    with TestClient(create_app(svc, history=make(prom))) as c:
+        svc.updated_at = None
+        assert c.get("/api/history").status_code == 503
+    assert prom.asked == []
+
+
 def test_many_phones_share_one_query():
     # Bug: every open page, or anyone reloading it, sending its own queries to Prometheus.
     prom, t = Prom(), [NOW]
@@ -107,6 +136,78 @@ def test_failure_is_not_hammered_and_recovers():
     asyncio.run(go())
 
 
+def test_a_hanging_prometheus_is_waited_for_once():
+    # Bug: ten phones queued behind one timeout each waiting for their own, because the
+    # retry pause ran out during the wait; or 24 hours waiting behind 7 days.
+    prom, t = Prom(), [NOW]
+    waiting = 0
+
+    async def hang(params):
+        nonlocal waiting
+        prom.asked.append(params)
+        waiting += 1
+        while waiting < 4:              # both ranges, two queries each, in flight together
+            await asyncio.sleep(0)
+        t[0] = NOW + 10 * history_mod.RETRY_SECONDS
+        raise httpx.ReadTimeout("slow")
+
+    h = History("http://prom:9090", fetch=hang, clock=lambda: t[0])
+
+    async def go():
+        async with asyncio.timeout(5):
+            got = await asyncio.gather(*(h.get(r, "F") for r in ("day", "week") * 5), return_exceptions=True)
+        assert all(isinstance(x, HistoryUnavailable) for x in got)
+    asyncio.run(go())
+    assert len(prom.asked) == 4
+
+
+def served(monkeypatch, handler):
+    monkeypatch.setattr(history_mod.httpx, "AsyncClient",
+                        lambda **kw: CLIENT(transport=httpx.MockTransport(handler), **kw))
+    return client(History("http://user:s3cret@prom:9090"))
+
+
+def reply(status, text):
+    async def body():       # unread, as from a real connection
+        yield text.encode()
+    return httpx.Response(status, content=body())
+
+
+def test_a_huge_answer_is_cut_off(monkeypatch):
+    # Bug: a wrong PROMETHEUS_URL sending gigabytes, which fills the pod's memory and stalls
+    # the pool controls while it is parsed.
+    sent = 0
+
+    async def endless():
+        nonlocal sent
+        for _ in range(1000):
+            sent += 100_000
+            yield b" " * 100_000
+
+    with served(monkeypatch, lambda req: httpx.Response(200, content=endless())) as c:
+        assert c.get("/api/history").status_code == 503
+    assert sent < 5 * history_mod.MAX_BYTES
+
+
+def test_the_log_says_what_prometheus_objects_to_and_nothing_else(monkeypatch, caplog):
+    # Bug: a mistyped selector with no hint in the log; or a proxy's error page that repeats
+    # the request's Authorization header being logged.
+    with served(monkeypatch, lambda req: reply(400, '{"error": "parse error: bad matcher"}')) as c:
+        assert c.get("/api/history").status_code == 503
+    assert "parse error: bad matcher" in caplog.text
+    caplog.clear()
+    with served(monkeypatch, lambda req: reply(502, str(req.headers.raw))) as c:
+        assert c.get("/api/history").status_code == 503
+    assert "HTTP 502" in caplog.text
+    assert "authorization" not in caplog.text.lower()
+
+
+def test_a_real_reply_is_read(monkeypatch):
+    # Bug: the size-limited reading losing or garbling a normal answer.
+    with served(monkeypatch, lambda req: reply(200, json.dumps(matrix(({}, [[NOW, "41"]]))))) as c:
+        assert c.get("/api/history").json()["series"]["air"] == [[NOW, 41.0]]
+
+
 @pytest.mark.parametrize("answer", [
     {"status": "error", "error": "boom"}, {}, [], None,
     {"status": "success", "data": {"resultType": "vector", "result": []}},
@@ -124,10 +225,7 @@ def test_password_in_the_url_stays_out_of_log_and_page(monkeypatch, caplog):
     def handler(request):
         raise httpx.ConnectError(f"failed: {request.url}", request=request)
 
-    real = httpx.AsyncClient
-    monkeypatch.setattr(history_mod.httpx, "AsyncClient",
-                        lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
-    with client(History("http://user:s3cret@prom:9090")) as c:
+    with served(monkeypatch, handler) as c:
         r = c.get("/api/history")
         assert r.status_code == 503
         assert "prom" not in r.text.lower()

@@ -14,12 +14,17 @@
 
   var SVGNS = "http://www.w3.org/2000/svg";
   var REFRESH_MS = 5 * 60 * 1000;
+  var RETRY_MS = 30 * 1000;   // after a failure
   var KINDS = ["pool", "spa", "air"];
-  var NOTE = "Water temperatures are recorded only while water is moving past the sensor.";
+  function note() {
+    return "Water temperatures are recorded only while water is moving past the sensor. " +
+      "Each point is the average of the " + (range === "day" ? "10 minutes" : "hour") + " before it.";
+  }
 
   var range = "day";
   var data = null;       // last good answer for `range`
-  var lastFetch = 0;
+  var nextFetch = 0;
+  var cursorT = null;    // the time the crosshair is on, kept across a redraw
   var seq = 0;           // drops an answer that a later request has overtaken
   var lastWidth = 0;
 
@@ -62,7 +67,7 @@
 
   function load() {
     var mine = ++seq;
-    lastFetch = Date.now();
+    nextFetch = Date.now() + REFRESH_MS;
     host.classList.add("loading");
     if (!data) msg.textContent = "Loading…";
     fetch("/api/history?range=" + range, { cache: "no-store" })
@@ -78,6 +83,7 @@
       })
       .catch(function () {
         if (mine !== seq) return;
+        nextFetch = Date.now() + RETRY_MS;
         // Keep an older graph (its time axis shows how old), but say so.
         msg.textContent = data ? "Couldn't update the history." : "The history isn't available right now.";
       })
@@ -87,6 +93,7 @@
   // ------------------------------------------------------------------ render
 
   function clear() {
+    cursorT = null;
     host.textContent = legend.textContent = tableBox.textContent = "";
     host.removeAttribute("tabindex");
     host.removeAttribute("role");
@@ -94,12 +101,14 @@
   }
 
   function render() {
-    clear();
     if (!data.kinds.length) {
+      clear();
       msg.textContent = "No temperatures were recorded in this time.";
       return;
     }
-    msg.textContent = NOTE;
+    // A refresh leaves the chart's own attributes alone, so it keeps the keyboard focus.
+    legend.textContent = tableBox.textContent = "";
+    msg.textContent = note();
     data.kinds.forEach(function (k) {
       var li = el("li");
       li.appendChild(el("span", "hist-key " + k));
@@ -112,9 +121,10 @@
 
   function summary() {
     return data.kinds.map(function (k) {
-      var vs = data.rows.map(function (r) { return r[k]; }).filter(function (v) { return v != null; });
+      var rs = data.rows.filter(function (r) { return r[k] != null; });
+      var vs = rs.map(function (r) { return r[k]; });
       return name(k) + " from " + deg(Math.min.apply(null, vs)) + " to " + deg(Math.max.apply(null, vs)) +
-        ", latest reading " + deg(vs[vs.length - 1]) + ".";
+        ", latest reading " + deg(vs[vs.length - 1]) + " at " + stamp(rs[rs.length - 1].t) + ".";
     }).join(" ");
   }
 
@@ -219,6 +229,7 @@
       if (i === cur) return;
       cur = i;
       var r = rows[i], x = X(r.t);
+      cursorT = r.t;
       vline.setAttribute("x1", Math.round(x) + .5); vline.setAttribute("x2", Math.round(x) + .5);
       tip.textContent = "";
       tip.appendChild(el("div", "t", stamp(r.t)));
@@ -237,7 +248,7 @@
       if (left + tip.offsetWidth > W) left = x - 12 - tip.offsetWidth;
       tip.style.left = Math.max(0, left) + "px";
     }
-    function hide() { cur = -1; cross.setAttribute("visibility", "hidden"); tip.hidden = true; }
+    function hide() { cur = -1; cursorT = null; cross.setAttribute("visibility", "hidden"); tip.hidden = true; }
     function at(e) {
       var rect = s.getBoundingClientRect();
       var f = ((e.clientX - rect.left) * (W / rect.width) - x0) / (x1 - x0);
@@ -255,6 +266,7 @@
         show(Math.max(0, Math.min(rows.length - 1, from + (e.key === "ArrowRight" ? 1 : -1))));
       } else if (e.key === "Escape") hide();
     };
+    if (cursorT != null) show(Math.max(0, Math.min(rows.length - 1, Math.round((cursorT - data.start) / data.step))));
   }
 
   // ------------------------------------------------------------------ events
@@ -271,11 +283,11 @@
   });
 
   function showing() { return root.open && !root.hidden && document.visibilityState === "visible"; }
-  function refresh() { if (showing() && Date.now() - lastFetch >= REFRESH_MS) load(); }
+  function refresh() { if (showing() && Date.now() >= nextFetch) load(); }
 
   root.addEventListener("toggle", function () {
-    if (!root.open) return;
-    if (data && Date.now() - lastFetch < REFRESH_MS) redraw(); else load();
+    if (!root.open) { cursorT = null; return; }
+    if (data && Date.now() < nextFetch) redraw(); else load();
   });
   // The page may have been resized while this was closed.
   function redraw() { if (data.kinds.length) draw(); }
